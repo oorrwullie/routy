@@ -70,3 +70,36 @@ func TestDenyListNormalizesLoadedAddresses(t *testing.T) {
 		t.Fatal("accepted invalid deny list")
 	}
 }
+
+func TestDenyListAbsentVersusBroken(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("ROUTY_DATA_DIR", dir)
+	if _, err := GetDenyList(); err != nil {
+		t.Fatalf("absent optional deny list: %v", err)
+	}
+	file := filepath.Join(dir, denyListFilename)
+	if err := os.Symlink(filepath.Join(dir, "missing"), file); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := GetDenyList(); err == nil {
+		t.Fatal("broken deny list symlink accepted")
+	}
+	if err := os.Remove(file); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(file, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := GetDenyList(); err == nil {
+		t.Fatal("directory accepted as deny list")
+	}
+	if err := os.Remove(file); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(file, []byte("null"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := GetDenyList(); err == nil {
+		t.Fatal("null accepted as deny list")
+	}
+}

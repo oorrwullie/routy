@@ -2,8 +2,10 @@ package models
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/netip"
+	"os"
 )
 
 const denyListFilename string = "denyList.json"
@@ -22,7 +24,7 @@ func GetDenyList() (*DenyList, error) {
 
 	res, err := m.getFileData(denyListFilename)
 	if err != nil {
-		if err.Error() == "file not found" {
+		if errors.Is(err, os.ErrNotExist) {
 			return &DenyList{list: data}, nil
 		} else {
 			return nil, err
@@ -34,6 +36,9 @@ func GetDenyList() (*DenyList, error) {
 		return nil, err
 	}
 
+	if data == nil {
+		return nil, fmt.Errorf("deny list must be a JSON array")
+	}
 	for i, value := range data {
 		addr, err := netip.ParseAddr(value)
 		if err != nil || addr.Zone() != "" {
