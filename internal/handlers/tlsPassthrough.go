@@ -275,8 +275,7 @@ func relayTLS(a, b net.Conn, idle, writeTimeout time.Duration) {
 	finished := false
 	var timer *time.Timer
 	closeBoth := func() { _ = a.Close(); _ = b.Close() }
-	var expire func()
-	expire = func() {
+	expire := func() {
 		mu.Lock()
 		defer mu.Unlock()
 		if finished {
