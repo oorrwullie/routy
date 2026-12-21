@@ -58,6 +58,10 @@ func (r *Routy) wsHandleFunc(path models.Path) func(http.ResponseWriter, *http.R
 		}()
 
 		headers := req.Header.Clone()
+		// The upstream dialer generates its own handshake headers.
+		for _, name := range []string{"Connection", "Upgrade", "Sec-WebSocket-Key", "Sec-WebSocket-Version", "Sec-WebSocket-Extensions"} {
+			headers.Del(name)
+		}
 		client, _ := identity.FromRequest(req)
 		identity.SetForwarded(headers, req, client)
 		targetWs, _, err := websocket.DefaultDialer.DialContext(req.Context(), path.Target, headers)
@@ -85,7 +89,7 @@ func (r *Routy) wsHandleFunc(path models.Path) func(http.ResponseWriter, *http.R
 			}()
 
 			for {
-				_, message, err := conn.ReadMessage()
+				messageType, message, err := conn.ReadMessage()
 				if err != nil {
 					msg := fmt.Sprintf("Error receiving message from client: %v", err)
 					r.LogEvent(logging.EventLogMessage{
@@ -97,7 +101,7 @@ func (r *Routy) wsHandleFunc(path models.Path) func(http.ResponseWriter, *http.R
 					return
 				}
 
-				err = targetWs.WriteMessage(websocket.TextMessage, message)
+				err = targetWs.WriteMessage(messageType, message)
 				if err != nil {
 					msg := fmt.Sprintf("Error sending message to target server: %v", err)
 					r.LogEvent(logging.EventLogMessage{
@@ -112,7 +116,7 @@ func (r *Routy) wsHandleFunc(path models.Path) func(http.ResponseWriter, *http.R
 		}()
 
 		for {
-			_, message, err := targetWs.ReadMessage()
+			messageType, message, err := targetWs.ReadMessage()
 			if err != nil {
 				msg := fmt.Sprintf("Error receiving message from target server: %v", err)
 				r.LogEvent(logging.EventLogMessage{
@@ -124,7 +128,7 @@ func (r *Routy) wsHandleFunc(path models.Path) func(http.ResponseWriter, *http.R
 				return
 			}
 
-			err = conn.WriteMessage(websocket.TextMessage, message)
+			err = conn.WriteMessage(messageType, message)
 			if err != nil {
 				msg := fmt.Sprintf("Error sending message to client: %v", err)
 				r.LogEvent(logging.EventLogMessage{
