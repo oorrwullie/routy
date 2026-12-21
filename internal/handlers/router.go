@@ -2,8 +2,8 @@ package handlers
 
 import (
 	"context"
-	"fmt"
 	"errors"
+	"fmt"
 	"net"
 	"net/http"
 	"net/netip"
@@ -87,15 +87,55 @@ func (r *Routy) RouteContext(ctx context.Context) error {
 	httpServer := boundedHTTPServer("", certManager.HTTPHandler(nil))
 	server := boundedHTTPServer("", router)
 	server.TLSConfig = certManager.TLSConfig()
-	return servePrimary(ctx, httpServer, server, plain, tlsListener)
+	listeners := []serverListener{{httpServer, plain, false}, {server, tlsListener, true}}
+	wsMuxes := make(map[int]*mux.Router)
+	for _, domain := range r.routes.Domains {
+		paths := append([]models.Path(nil), domain.Paths...)
+		for _, sd := range domain.Subdomains {
+			paths = append(paths, sd.Paths...)
+		}
+		for _, path := range paths {
+			if !path.Upgrade {
+				continue
+			}
+			port := int(path.ListenPort)
+			if wsMuxes[port] == nil {
+				wsMuxes[port] = mux.NewRouter()
+			}
+			wsMuxes[port].HandleFunc(path.Location, r.wsHandleFunc(path))
+		}
+	}
+	for port, handler := range wsMuxes {
+		addr := fmt.Sprintf(":%d", port)
+		listener, err := net.Listen("tcp", addr)
+		if err != nil {
+			return err
+		}
+		defer func() { _ = listener.Close() }()
+		listeners = append(listeners, serverListener{boundedHTTPServer(addr, handler), listener, false})
+	}
+	return serveListeners(ctx, listeners)
 }
 
-func servePrimary(ctx context.Context, plainServer, tlsServer *http.Server, plain, secure net.Listener) error {
-	results := make(chan error, 2)
-	go func() { results <- plainServer.Serve(plain) }()
-	go func() { results <- tlsServer.ServeTLS(secure, "", "") }()
+type serverListener struct {
+	server *http.Server
+	listener net.Listener
+	tls bool
+}
+
+func serveListeners(ctx context.Context, listeners []serverListener) error {
+	results := make(chan error, len(listeners))
+	for _, entry := range listeners {
+		go func() {
+			if entry.tls {
+				results <- entry.server.ServeTLS(entry.listener, "", "")
+			} else {
+				results <- entry.server.Serve(entry.listener)
+			}
+		}()
+	}
 	var first error
-	remaining := 2
+	remaining := len(listeners)
 	select {
 	case <-ctx.Done():
 	case first = <-results:
@@ -103,17 +143,17 @@ func servePrimary(ctx context.Context, plainServer, tlsServer *http.Server, plai
 	}
 	drain, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	shutdown := make(chan error, 2)
-	for _, server := range []*http.Server{plainServer, tlsServer} {
+	shutdown := make(chan error, len(listeners))
+	for _, entry := range listeners {
 		go func(s *http.Server) {
 			err := s.Shutdown(drain)
 			if err != nil {
 				_ = s.Close()
 			}
 			shutdown <- err
-		}(server)
+		}(entry.server)
 	}
-	for i := 0; i < 2; i++ {
+	for i := 0; i < len(listeners); i++ {
 		first = errors.Join(first, <-shutdown)
 	}
 	for i := 0; i < remaining; i++ {
@@ -162,9 +202,7 @@ func (r *Routy) registerHTTPRoutes(router *mux.Router) {
 
 		for _, sd := range domain.Subdomains {
 			for _, path := range sd.Paths {
-				if path.Upgrade {
-					go r.handleWebSocket(path)
-				} else {
+				if !path.Upgrade {
 					r.handleHttp(router, domain, sd, path)
 				}
 			}
