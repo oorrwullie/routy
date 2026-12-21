@@ -6,6 +6,7 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"time"
 
 	"github.com/oorrwullie/routy/internal/identity"
 	"github.com/oorrwullie/routy/internal/logging"
@@ -86,10 +87,7 @@ func (r *Routy) Route() error {
 
 	// Listen for plain HTTP traffic and redirect/challenge through autocert.
 	g.Go(func() error {
-		httpServer := &http.Server{
-			Addr:    ":http",
-			Handler: certManager.HTTPHandler(nil),
-		}
+		httpServer := boundedHTTPServer(":http", certManager.HTTPHandler(nil))
 
 		if err := httpServer.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 			r.EventLog <- logging.EventLogMessage{
@@ -109,10 +107,8 @@ func (r *Routy) Route() error {
 
 	tlsListener := newHybridTLSListener(tcpListener, r)
 
-	server := &http.Server{
-		Handler:   router,
-		TLSConfig: certManager.TLSConfig(),
-	}
+	server := boundedHTTPServer("", router)
+	server.TLSConfig = certManager.TLSConfig()
 
 	// ServeTLS receives only the connections that are not selected for raw TLS
 	// passthrough by the hybrid listener.
@@ -168,5 +164,16 @@ func (r *Routy) registerHTTPRoutes(router *mux.Router) {
 				}
 			}
 		}
+	}
+}
+
+// Bound header reads (and net/http's TLS handshake) without imposing a
+// total request or response deadline on legitimate streaming traffic.
+func boundedHTTPServer(addr string, handler http.Handler) *http.Server {
+	return &http.Server{
+		Addr: addr, Handler: handler,
+		ReadHeaderTimeout: 10 * time.Second,
+		IdleTimeout:       90 * time.Second,
+		HTTP2:             &http.HTTP2Config{SendPingTimeout: 30 * time.Second, PingTimeout: 10 * time.Second, WriteByteTimeout: 30 * time.Second},
 	}
 }

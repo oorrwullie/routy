@@ -3,6 +3,7 @@ package handlers
 import (
 	"fmt"
 	"net/http"
+	"time"
 
 	"github.com/gorilla/websocket"
 	"github.com/oorrwullie/routy/internal/identity"
@@ -14,7 +15,7 @@ func (r *Routy) handleWebSocket(path models.Path) {
 	http.HandleFunc(path.Location, r.wsHandleFunc(path))
 
 	go func(path models.Path) {
-		if err := http.ListenAndServe(fmt.Sprintf(":%d", path.ListenPort), nil); err != nil && err != http.ErrServerClosed {
+		if err := boundedHTTPServer(fmt.Sprintf(":%d", path.ListenPort), nil).ListenAndServe(); err != nil && err != http.ErrServerClosed {
 			r.EventLog <- logging.EventLogMessage{
 				Level:   "ERROR",
 				Caller:  "handleWebSocket()->http.ListenAndServe()",
@@ -35,6 +36,7 @@ func (r *Routy) wsHandleFunc(path models.Path) func(http.ResponseWriter, *http.R
 		r.accessLog <- req
 
 		var upgrader = websocket.Upgrader{
+			HandshakeTimeout: 10 * time.Second,
 			CheckOrigin: func(r *http.Request) bool {
 				return true
 			},
@@ -58,7 +60,7 @@ func (r *Routy) wsHandleFunc(path models.Path) func(http.ResponseWriter, *http.R
 		headers := req.Header.Clone()
 		client, _ := identity.FromRequest(req)
 		identity.SetForwarded(headers, req, client)
-		targetWs, _, err := websocket.DefaultDialer.Dial(path.Target, headers)
+		targetWs, _, err := websocket.DefaultDialer.DialContext(req.Context(), path.Target, headers)
 		if err != nil {
 			msg := fmt.Sprintf("Error connecting to target server: %v", err)
 			r.EventLog <- logging.EventLogMessage{

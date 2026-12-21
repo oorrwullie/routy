@@ -6,26 +6,23 @@ import (
 	"net"
 	"net/http"
 	"net/url"
-	"sync"
+	"time"
 
 	"github.com/oorrwullie/routy/internal/logging"
 )
 
 type resolver struct {
-	mu sync.Mutex
-	m  map[string]string
+	m map[string]string
 }
 
 func (res *resolver) DialContext(ctx context.Context, network, address string) (net.Conn, error) {
-	res.mu.Lock()
-	defer res.mu.Unlock()
-
+	dialer := net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}
 	host, _, _ := net.SplitHostPort(address)
 
 	if resolvedAddr, ok := res.m[host]; ok {
-		return net.Dial(network, resolvedAddr)
+		return dialer.DialContext(ctx, network, resolvedAddr)
 	}
-	return net.Dial(network, address)
+	return dialer.DialContext(ctx, network, address)
 }
 
 func (r *Routy) getDnsResolver() *http.Transport {
@@ -77,7 +74,11 @@ func (r *Routy) getDnsResolver() *http.Transport {
 	}
 
 	t := &http.Transport{
-		DialContext: (&resolver{m: m}).DialContext,
+		DialContext:           (&resolver{m: m}).DialContext,
+		TLSHandshakeTimeout:   10 * time.Second,
+		ResponseHeaderTimeout: 30 * time.Second,
+		IdleConnTimeout:       90 * time.Second,
+		MaxIdleConns:          100,
 	}
 
 	return t
