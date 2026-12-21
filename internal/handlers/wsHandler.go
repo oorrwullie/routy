@@ -5,6 +5,7 @@ import (
 	"net/http"
 
 	"github.com/gorilla/websocket"
+	"github.com/oorrwullie/routy/internal/identity"
 	"github.com/oorrwullie/routy/internal/logging"
 	"github.com/oorrwullie/routy/internal/models"
 )
@@ -26,7 +27,8 @@ func (r *Routy) handleWebSocket(path models.Path) {
 // wsHandleFunc handles WebSocket connections
 func (r *Routy) wsHandleFunc(path models.Path) func(http.ResponseWriter, *http.Request) {
 	return func(w http.ResponseWriter, req *http.Request) {
-		if r.denyList.IsDenied(logging.GetRequestRemoteAddress(req)) {
+		req, ok := r.admitClient(w, req)
+		if !ok {
 			return
 		}
 
@@ -53,7 +55,10 @@ func (r *Routy) wsHandleFunc(path models.Path) func(http.ResponseWriter, *http.R
 			_ = conn.Close()
 		}()
 
-		targetWs, _, err := websocket.DefaultDialer.Dial(path.Target, req.Header)
+		headers := req.Header.Clone()
+		client, _ := identity.FromRequest(req)
+		identity.SetForwarded(headers, req, client)
+		targetWs, _, err := websocket.DefaultDialer.Dial(path.Target, headers)
 		if err != nil {
 			msg := fmt.Sprintf("Error connecting to target server: %v", err)
 			r.EventLog <- logging.EventLogMessage{

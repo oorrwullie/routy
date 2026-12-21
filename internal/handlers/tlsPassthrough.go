@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/oorrwullie/routy/internal/identity"
 	"github.com/oorrwullie/routy/internal/logging"
 )
 
@@ -264,11 +265,11 @@ func ipAddrFromNetAddr(addr net.Addr) string {
 	if addr == nil {
 		return ""
 	}
-	host, _, err := net.SplitHostPort(addr.String())
+	peer, err := identity.Peer(addr.String())
 	if err != nil {
-		return addr.String()
+		return ""
 	}
-	return host
+	return peer.String()
 }
 
 func normalizeTCPAddress(address, defaultPort string) string {

@@ -42,3 +42,13 @@ tlsRoutes:
     target: 10.0.0.20:443
   - host: mqtt.example.com
     target: tls://10.0.0.30:8883
+
+# Optional: ONLY list controlled upstream proxies that append their verified
+# immediate peer to X-Forwarded-For. Leave unset for direct internet ingress.
+# Do not trust client/shared networks. Restrict access to each proxy and ensure
+# backends only accept Routy's canonical forwarding headers from Routy.
+# Missing/invalid chains from trusted peers are rejected, and other forwarded
+# scheme/host claims are ignored. Applies to HTTP and WebSocket, not raw TLS.
+# trustedProxies:
+#   - 192.0.2.10/32
+#   - 2001:db8:1::10/128

@@ -5,7 +5,9 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"net/netip"
 
+	"github.com/oorrwullie/routy/internal/identity"
 	"github.com/oorrwullie/routy/internal/logging"
 	"github.com/oorrwullie/routy/internal/models"
 
@@ -15,11 +17,12 @@ import (
 
 // Routy is the main struct for the router
 type Routy struct {
-	accessLog chan *http.Request
-	denyList  *models.DenyList
-	EventLog  chan logging.EventLogMessage
-	hostnames []string
-	routes    *models.Routes
+	accessLog      chan *http.Request
+	denyList       *models.DenyList
+	EventLog       chan logging.EventLogMessage
+	hostnames      []string
+	routes         *models.Routes
+	trustedProxies []netip.Prefix
 }
 
 // NewRouty creates a new instance of the Routy struct
@@ -29,6 +32,10 @@ func NewRouty() (*Routy, error) {
 		return nil, err
 	}
 
+	trustedProxies, err := identity.ParseTrustedProxies(routes.TrustedProxies)
+	if err != nil {
+		return nil, err
+	}
 	denyList, err := models.GetDenyList()
 	if err != nil {
 		return nil, err
@@ -55,10 +62,11 @@ func NewRouty() (*Routy, error) {
 	}()
 
 	return &Routy{
-		EventLog:  eventLog,
-		accessLog: accessLog,
-		denyList:  denyList,
-		routes:    routes,
+		EventLog:       eventLog,
+		accessLog:      accessLog,
+		denyList:       denyList,
+		routes:         routes,
+		trustedProxies: trustedProxies,
 	}, nil
 }
 
