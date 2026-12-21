@@ -277,7 +277,7 @@ func validateUpstreamProtocol(p Path) error {
 			return fmt.Errorf("h2c requires a trusted private or loopback IP literal")
 		}
 		addr = addr.Unmap()
-		if u.Scheme != "http" || !(addr.IsPrivate() || addr.IsLoopback()) {
+		if u.Scheme != "http" || (!addr.IsPrivate() && !addr.IsLoopback()) {
 			return fmt.Errorf("h2c requires an http target with a private or loopback IP literal")
 		}
 	default:
