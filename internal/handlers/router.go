@@ -26,6 +26,7 @@ type Routy struct {
 	hostnames      []string
 	routes         *models.Routes
 	trustedProxies []netip.Prefix
+	wsSessions websocketSessions
 	transportOnce  sync.Once
 	transports     map[string]*http.Transport
 }
@@ -114,6 +115,7 @@ func (r *Routy) RouteContext(ctx context.Context) error {
 		defer func() { _ = listener.Close() }()
 		listeners = append(listeners, serverListener{boundedHTTPServer(addr, handler), listener, false})
 	}
+	defer r.wsSessions.close()
 	return serveListeners(ctx, listeners)
 }
 
