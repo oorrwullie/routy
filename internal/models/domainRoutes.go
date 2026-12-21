@@ -1,7 +1,11 @@
 package models
 
 import (
+	"bytes"
+	"errors"
 	"fmt"
+	"io"
+
 	"github.com/oorrwullie/routy/internal/identity"
 	"gopkg.in/yaml.v2"
 )
@@ -62,16 +66,16 @@ func GetDomainRoutes() (*Routes, error) {
 
 	res, err := m.getFileData(configFilename)
 	if err != nil {
-		if err.Error() == "file not found" {
-			return data, nil
-		} else {
-			return nil, err
-		}
-	}
-
-	err = yaml.Unmarshal(res, data)
-	if err != nil {
 		return nil, err
+	}
+	dec := yaml.NewDecoder(bytes.NewReader(res))
+	dec.SetStrict(true)
+	if err = dec.Decode(data); err != nil {
+		return nil, fmt.Errorf("invalid route configuration: %w", err)
+	}
+	var extra any
+	if err = dec.Decode(&extra); !errors.Is(err, io.EOF) {
+		return nil, fmt.Errorf("configuration must contain exactly one YAML document")
 	}
 
 	if _, err := identity.ParseTrustedProxies(data.TrustedProxies); err != nil {
@@ -87,6 +91,9 @@ func GetDomainRoutes() (*Routes, error) {
 				}
 			}
 		}
+	}
+	if err := data.validateRoutes(); err != nil {
+		return nil, err
 	}
 	return data, nil
 }

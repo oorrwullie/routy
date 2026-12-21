@@ -31,13 +31,13 @@ All configuration and log files are found in either `/var/routy` or `$HOME/routy
 
 ### cfg.yaml
 The cfg.yaml file contains the configuration for the base hostname and subdomains. A typical configuration including a configuration for a websocket looks like this:
-The timeouts are in milliseconds. All websocket paths are `/ws` on their respective subdomains.
+The example includes one WebSocket route with a dedicated listener.
 ```yaml
 domains:
   - name: example.com
     paths:
       - location: /
-        target: http://127.0.0.2
+        target: http://127.0.0.2:8080
         upgrade: false
     subdomains:
       - name: foo
@@ -51,11 +51,11 @@ domains:
         paths:
           - location: /
             upgrade: false
-            target: http://127.0.0.1
+            target: http://127.0.0.1:8081
           - location: /ws
             upgrade: true
-            target: http://127.0.0.1:1234
-            listenPort: 1234
+            target: ws://127.0.0.1:1234
+            listenPort: 9000
   - name: anotherexample.com
     subdomains:
       - name: flip
@@ -78,6 +78,22 @@ tlsRoutes:
   - host: mqtt.example.com
     target: tls://10.0.0.30:8883
 ```
+
+### Configuration validation
+
+Routy requires a readable, nonempty configuration containing at least one
+route. Unknown or duplicate YAML fields, multiple documents, invalid targets,
+conflicting hostnames and shadowed paths fail startup. Hostnames are normalized
+to lowercase; use literal path prefixes, ordered most-specific first.
+Use http/https targets for ordinary HTTP routes and ws/wss with a distinct
+nonreserved listenPort for WebSocket routes. Until the dedicated WebSocket listener is isolated, configure at most one
+WebSocket route. Obvious loopback targets into Routy’s own listeners are
+rejected.
+Raw TLS targets accept a TCP hostname or address (default port 443), with
+optional tcp:// or tls:// prefix. Do not configure both managed and
+passthrough routes for the same hostname.
+The deny list is optional only when absent; malformed, unreadable or broken
+configuration files fail startup rather than silently weakening policy.
 
 ### CORS policy
 
