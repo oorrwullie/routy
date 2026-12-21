@@ -73,7 +73,13 @@ func TestSetForwarded(t *testing.T) {
 	if hdr.Get("X-Forwarded-For") != "192.0.2.5" || hdr.Get("X-Real-IP") != "192.0.2.5" || hdr.Get("X-Forwarded-Host") != "example.test" || hdr.Get("X-Forwarded-Proto") != "https" {
 		t.Fatalf("incorrect rebuilt headers: %v", hdr)
 	}
-	if hdr.Get("Forwarded") != "" || hdr.Get("Client-Cert") != "" || hdr["x-forwarded-other"] != nil || hdr.Get("Authorization") != "Bearer test" {
+	if hdr.Get("Forwarded") != "" || hdr.Get("Client-Cert") != "" || hdr.Get("Authorization") != "Bearer test" {
 		t.Fatalf("incorrect sanitized headers: %v", hdr)
+	}
+	// Check even noncanonical map keys without using a header accessor.
+	for name := range hdr {
+		if strings.EqualFold(name, "X-Forwarded-Other") {
+			t.Fatalf("unexpected forwarded header: %q", name)
+		}
 	}
 }
