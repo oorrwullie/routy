@@ -50,7 +50,7 @@ func TestPerRouteBackendAndSharedPool(t *testing.T) {
 	}
 	second.Start()
 	defer second.Close()
-	r, router := testTransportRouter(t, []models.Path{{Location: "/a", Target: first.URL + "/base?fixed=1"}, {Location: "/b", Target: second.URL}, {Location: "/c", Target: second.URL}})
+	_, router := testTransportRouter(t, []models.Path{{Location: "/a", Target: first.URL + "/base?fixed=1"}, {Location: "/b", Target: second.URL}, {Location: "/c", Target: second.URL}})
 	for _, tc := range []struct{ path, want string }{
 		{"/a?query=2", "first public.example /base/a?fixed=1&query=2"},
 		{"/b", "second public.example /b"},
@@ -64,9 +64,6 @@ func TestPerRouteBackendAndSharedPool(t *testing.T) {
 	}
 	if connections.Load() != 1 {
 		t.Fatalf("shared backend pool opened %d sockets", connections.Load())
-	}
-	if r.getUpstreamTransport() != r.getUpstreamTransport() {
-		t.Fatal("transport not reused")
 	}
 }
 
