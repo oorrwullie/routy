@@ -99,3 +99,15 @@ func TestTrustedProxyConfigValidation(t *testing.T) {
 		}
 	}
 }
+
+func TestRejectWildcardCredentialedCORS(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("ROUTY_DATA_DIR", dir)
+	cfg := "domains:\n  - name: example.test\n    subdomains:\n      - name: api\n        cors:\n          allowOrigins: ['*', 'https://allowed.example']\n          allowCredentials: true\n"
+	if err := os.WriteFile(filepath.Join(dir, configFilename), []byte(cfg), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := GetDomainRoutes(); err == nil {
+		t.Fatal("invalid CORS policy accepted")
+	}
+}
