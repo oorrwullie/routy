@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"log"
 	"os"
 	"os/signal"
@@ -24,29 +25,42 @@ func main() {
 		<-shutdownChan
 
 		msg := "Received shutdown signal. Performing graceful shutdown..."
-		r.EventLog <- logging.EventLogMessage{
+		r.LogEvent(logging.EventLogMessage{
 			Level:   "INFO",
 			Caller:  "shutdown()",
 			Message: msg,
-		}
+		})
 
-		time.Sleep(2 * time.Second)
+		closeLogs(r)
 		os.Exit(0)
 	}()
 
 	msg := "Application is running..."
-	r.EventLog <- logging.EventLogMessage{
+	r.LogEvent(logging.EventLogMessage{
 		Level:   "INFO",
 		Caller:  "Main()",
 		Message: msg,
-	}
+	})
 
+	defer closeLogs(r)
 	err = r.Route()
 	if err != nil {
-		r.EventLog <- logging.EventLogMessage{
+		r.LogEvent(logging.EventLogMessage{
 			Level:   "ERROR",
 			Caller:  "main()->r.Route()",
 			Message: err.Error(),
-		}
+		})
 	}
+}
+
+func closeLogs(r *handlers.Routy) {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	if err := r.CloseLogs(ctx); err != nil {
+		logging.ReportDiagnostic("log drain incomplete: %v", err)
+	}
+	if access, event := r.LogDrops(); access != 0 || event != 0 {
+		logging.ReportDiagnostic("log enqueue drops: access=%d event=%d", access, event)
+	}
+	logging.FlushDiagnostics(ctx)
 }

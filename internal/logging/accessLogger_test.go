@@ -113,8 +113,8 @@ func TestAccessLogPreservesAdmittedIdentity(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ch := make(chan *http.Request, 1)
-	ch <- identity.WithClient(req, client)
+	ch := make(chan AccessLogEntry, 1)
+	ch <- NewAccessLogEntry(identity.WithClient(req, client))
 	close(ch)
 	if err := StartAccessLogger(ch); err != nil {
 		t.Fatal(err)
@@ -129,5 +129,64 @@ func TestAccessLogPreservesAdmittedIdentity(t *testing.T) {
 	}
 	if record["IPAddress"] != "192.0.2.10" || record["User-Agent"] != req.Header.Get("User-Agent") || strings.Count(string(data), `"IPAddress":`) != 1 {
 		t.Fatalf("identity record corrupted: %s", data)
+	}
+}
+
+func TestAccessSnapshotOmitsQueryAndCredentials(t *testing.T) {
+	req := httptest.NewRequest("GET", "http://user:secret@example.test/path?token=private", nil)
+	req.Header.Set("Authorization", "Bearer token")
+	req.Header.Set("Cookie", "session=secret")
+	req.Header.Set("User-Agent", "original")
+	record := NewAccessLogEntry(req)
+	req.URL.Path = "/changed"
+	req.Header.Set("User-Agent", "changed")
+	if record.URL != "/path" || record.UserAgent != "original" {
+		t.Fatalf("unexpected snapshot: %+v", record)
+	}
+	data, err := json.Marshal(record)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, secret := range []string{"secret", "private", "Bearer", "session="} {
+		if strings.Contains(string(data), secret) {
+			t.Fatalf("unexpected secret in record")
+		}
+	}
+}
+
+func TestEventJSONLinesAndDrain(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("ROUTY_DATA_DIR", dir)
+	ch := make(chan EventLogMessage, 2)
+	ch <- (EventLogMessage{Message: "quoted \"value\"\nsecond line"}).Snapshot()
+	ch <- (EventLogMessage{Message: "next"}).Snapshot()
+	close(ch)
+	if err := StartEventLogger(ch); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(filepath.Join(dir, "events.log"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimSuffix(string(data), "\n"), "\n")
+	if len(lines) != 2 {
+		t.Fatalf("expected two records, got %d", len(lines))
+	}
+	for _, line := range lines {
+		var record EventLogMessage
+		if err := json.Unmarshal([]byte(line), &record); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestLoggerFailureIsReported(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("ROUTY_DATA_DIR", dir)
+	if err := os.Mkdir(filepath.Join(dir, "events.log"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := StartEventLogger(make(chan EventLogMessage)); err == nil {
+		t.Fatal("expected log destination error")
 	}
 }

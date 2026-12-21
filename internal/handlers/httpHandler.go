@@ -20,11 +20,11 @@ func (r *Routy) handleHttp(router *mux.Router, domain models.Domain, sd models.S
 	targetURL, err := url.Parse(path.Target)
 	if err != nil {
 		msg := fmt.Sprintf("failed to parse target URL for subdomain %s path %s: %v\n", sd.Name, path.Location, err)
-		r.EventLog <- logging.EventLogMessage{
+		r.LogEvent(logging.EventLogMessage{
 			Level:   "ERROR",
 			Caller:  "Route()->url.Parse()",
 			Message: msg,
-		}
+		})
 
 		return
 	}
@@ -36,7 +36,7 @@ func (r *Routy) handleHttp(router *mux.Router, domain models.Domain, sd models.S
 
 	transport := r.getTransportForProtocol(path.UpstreamProtocol)
 	if transport == nil {
-		r.EventLog <- logging.EventLogMessage{Level: "ERROR", Caller: "handleHttp", Message: "invalid upstream protocol"}
+		r.LogEvent(logging.EventLogMessage{Level: "ERROR", Caller: "handleHttp", Message: "invalid upstream protocol"})
 		return
 	}
 	proxy := &httputil.ReverseProxy{
@@ -48,6 +48,7 @@ func (r *Routy) handleHttp(router *mux.Router, domain models.Domain, sd models.S
 			req.Out.Host = host
 		},
 		Transport: transport,
+		ErrorLog:  logging.DiagnosticLogger(),
 		ModifyResponse: func(resp *http.Response) error {
 			if sd.CORS != nil {
 				stripCORSHeaders(resp.Header)
@@ -68,7 +69,7 @@ func (r *Routy) handleHttp(router *mux.Router, domain models.Domain, sd models.S
 				return
 			}
 
-			r.accessLog <- req
+			r.logAccess(req)
 
 			if sd.CORS != nil {
 				if isCORSPreflight(req) {

@@ -156,14 +156,11 @@ func (l *hybridTLSListener) classify(conn net.Conn) {
 		}
 		// Preserve existing TLS termination fallback; the admission path must
 		// not depend on the availability of the event logger.
-		select {
-		case l.routy.EventLog <- logging.EventLogMessage{
+		l.routy.LogEvent(logging.EventLogMessage{
 			Level:   "WARN",
 			Caller:  "hybridTLSListener.classify()",
 			Message: fmt.Sprintf("could not read TLS SNI from %s: %v", conn.RemoteAddr(), err),
-		}:
-		default:
-		}
+		})
 	}
 	if err := conn.SetReadDeadline(time.Time{}); err != nil {
 		return
@@ -261,10 +258,7 @@ func (r *Routy) proxyTLS(client net.Conn, sni, target string) {
 
 // Raw sessions must release their slot even when the event logger is unavailable.
 func (r *Routy) tryTLSEvent(event logging.EventLogMessage) {
-	select {
-	case r.EventLog <- event:
-	default:
-	}
+	r.LogEvent(event)
 }
 
 // One session-wide idle clock: traffic in either direction keeps the stream

@@ -38,7 +38,7 @@ func TestClientIdentityHTTPAndWebSocket(t *testing.T) {
 	defer upstream.Close()
 	path := models.Path{Location: "/", Target: upstream.URL}
 	domain := models.Domain{Name: "example.test", Paths: []models.Path{path}}
-	r := &Routy{denyList: deny, routes: &models.Routes{Domains: []models.Domain{domain}}, trustedProxies: proxies, accessLog: make(chan *http.Request, 4)}
+	r := &Routy{denyList: deny, routes: &models.Routes{Domains: []models.Domain{domain}}, trustedProxies: proxies, accessLog: make(chan logging.AccessLogEntry, 4)}
 	router := mux.NewRouter()
 	r.handleHttp(router, domain, models.Subdomain{Name: domain.Name}, path)
 	for _, tt := range []struct {
@@ -92,7 +92,7 @@ func TestClientIdentityHTTPAndWebSocket(t *testing.T) {
 			if hdr.Get("X-Forwarded-For") != tt.want || hdr.Get("X-Real-IP") != tt.want || hdr.Get("X-Forwarded-Proto") != "http" || hdr.Get("Forwarded") != "" {
 				t.Fatalf("unexpected outbound identity: %v", hdr)
 			}
-			if got := logging.GetRequestRemoteAddress(<-r.accessLog); got != tt.want {
+			if got := (<-r.accessLog).IPAddress; got != tt.want {
 				t.Fatalf("log identity %q want %q", got, tt.want)
 			}
 		})
@@ -129,7 +129,7 @@ func TestRawTLSDeniesSocketPeer(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = accepted.Close() }()
-	r := &Routy{denyList: deny, EventLog: make(chan logging.EventLogMessage, 4)}
+	r := &Routy{denyList: deny, eventLog: make(chan logging.EventLogMessage, 4)}
 	done := make(chan struct{})
 	go func() { r.proxyTLS(accepted, "example.test", upstream.Addr().String()); close(done) }()
 	select {
