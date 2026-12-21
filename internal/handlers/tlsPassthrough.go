@@ -32,6 +32,9 @@ func (c *bufferedConn) Read(p []byte) (int, error) {
 const (
 	defaultTLSAdmissionLimit   = 64
 	defaultTLSAdmissionTimeout = 5 * time.Second
+	defaultTLSSessionLimit     = 128
+	defaultTLSSessionIdle      = 5 * time.Minute
+	defaultTLSWriteTimeout     = 30 * time.Second
 )
 
 type hybridTLSListener struct {
@@ -41,6 +44,7 @@ type hybridTLSListener struct {
 
 	timeout   time.Duration
 	slots     chan struct{}
+	sessions  chan struct{}
 	ready     chan *bufferedConn
 	done      chan struct{}
 	startOnce sync.Once
@@ -174,9 +178,17 @@ func (l *hybridTLSListener) classify(conn net.Conn) {
 			return
 		default:
 			// Commit the handoff before Close can close pending sockets.
+			select {
+			case l.sessions <- struct{}{}:
+			default:
+				return
+			}
 			delete(l.pending, conn)
 			owned = false
-			go l.routy.proxyTLS(buffered, sni, target)
+			go func() {
+				defer func() { <-l.sessions }()
+				l.routy.proxyTLS(buffered, sni, target)
+			}()
 			return
 		}
 	}
@@ -231,34 +243,87 @@ func (r *Routy) proxyTLS(client net.Conn, sni, target string) {
 
 	backend, err := net.DialTimeout("tcp", target, 10*time.Second)
 	if err != nil {
-		r.EventLog <- logging.EventLogMessage{
-			Level:   "ERROR",
-			Caller:  "proxyTLS()->net.DialTimeout()",
-			Message: fmt.Sprintf("failed to connect TLS passthrough route %s -> %s: %v", sni, target, err),
-		}
+		r.tryTLSEvent(logging.EventLogMessage{
+			Level: "ERROR", Caller: "proxyTLS()->net.DialTimeout()", Message: fmt.Sprintf("failed to connect TLS passthrough route %s -> %s: %v", sni, target, err),
+		})
 		return
 	}
 	defer func() {
 		_ = backend.Close()
 	}()
 
-	r.EventLog <- logging.EventLogMessage{
-		Level:   "INFO",
-		Caller:  "proxyTLS()",
-		Message: fmt.Sprintf("TLS passthrough %s -> %s", sni, target),
-	}
+	r.tryTLSEvent(logging.EventLogMessage{
+		Level: "INFO", Caller: "proxyTLS()", Message: fmt.Sprintf("TLS passthrough %s -> %s", sni, target),
+	})
 
-	done := make(chan struct{}, 2)
-	go copyAndClose(backend, client, done)
-	go copyAndClose(client, backend, done)
-	<-done
+	relayTLS(client, backend, defaultTLSSessionIdle, defaultTLSWriteTimeout)
 }
 
-func copyAndClose(dst net.Conn, src net.Conn, done chan<- struct{}) {
-	_, _ = io.Copy(dst, src)
-	_ = dst.Close()
-	_ = src.Close()
-	done <- struct{}{}
+// Raw sessions must release their slot even when the event logger is unavailable.
+func (r *Routy) tryTLSEvent(event logging.EventLogMessage) {
+	select {
+	case r.EventLog <- event:
+	default:
+	}
+}
+
+// One session-wide idle clock: traffic in either direction keeps the stream
+// alive. The write timeout separately bounds a peer that stops consuming data.
+func relayTLS(a, b net.Conn, idle, writeTimeout time.Duration) {
+	var mu sync.Mutex
+	last := time.Now()
+	finished := false
+	var timer *time.Timer
+	closeBoth := func() { _ = a.Close(); _ = b.Close() }
+	var expire func()
+	expire = func() {
+		mu.Lock()
+		defer mu.Unlock()
+		if finished {
+			return
+		}
+		if remaining := idle - time.Since(last); remaining > 0 {
+			timer.Reset(remaining)
+			return
+		}
+		closeBoth()
+	}
+	// Hold the lock so a very short idle timeout cannot run before assignment.
+	mu.Lock()
+	timer = time.AfterFunc(idle, expire)
+	mu.Unlock()
+	touch := func() { mu.Lock(); last = time.Now(); mu.Unlock() }
+	var wg sync.WaitGroup
+	copyStream := func(dst, src net.Conn) {
+		defer wg.Done()
+		defer closeBoth() // retain existing full-close semantics until M4
+		_, _ = io.Copy(&tlsActivityWriter{dst, writeTimeout, touch}, src)
+	}
+	wg.Add(2)
+	go copyStream(a, b)
+	go copyStream(b, a)
+	wg.Wait()
+	mu.Lock()
+	finished = true
+	timer.Stop()
+	mu.Unlock()
+}
+
+type tlsActivityWriter struct {
+	conn    net.Conn
+	timeout time.Duration
+	touch   func()
+}
+
+func (w *tlsActivityWriter) Write(p []byte) (int, error) {
+	if err := w.conn.SetWriteDeadline(time.Now().Add(w.timeout)); err != nil {
+		return 0, err
+	}
+	n, err := w.conn.Write(p)
+	if n > 0 {
+		w.touch()
+	}
+	return n, err
 }
 
 func ipAddrFromNetAddr(addr net.Addr) string {
@@ -416,6 +481,7 @@ func newTLSAdmissionListener(listener net.Listener, routy *Routy, routes map[str
 		passthroughRoutes: routes,
 		timeout:           timeout,
 		slots:             make(chan struct{}, limit),
+		sessions:          make(chan struct{}, defaultTLSSessionLimit),
 		ready:             make(chan *bufferedConn),
 		done:              make(chan struct{}),
 		pending:           make(map[net.Conn]struct{}),

@@ -79,6 +79,23 @@ tlsRoutes:
     target: tls://10.0.0.30:8883
 ```
 
+### Connection safety defaults
+
+Routy bounds inbound HTTP/1 header reads and TLS handshakes to 10 seconds,
+HTTP keep-alive idle time to 90 seconds, upstream dialing and TLS handshakes
+to 10 seconds, and upstream response headers to 30 seconds. It does not
+apply a total request/response deadline to streaming HTTP traffic. HTTP/2
+uses connection health pings after 30 seconds without a received frame,
+with a 10-second ping-response deadline and 30-second no-write-progress
+deadline; these are not per-stream header deadlines.
+
+TLS passthrough allows up to 128 concurrent sessions, including connection
+establishment. Excess sessions are rejected rather than queued. A
+passthrough session closes after five minutes without transferred data in
+either direction; a blocked write times out after 30 seconds. Long-lived
+protocols should send their normal keep-alive traffic within that idle window.
+These are initial safety defaults, not performance-tuned limits.
+
 ### Trusted proxies (optional)
 
 By default Routy identifies clients by the immediate socket address. Only configure
