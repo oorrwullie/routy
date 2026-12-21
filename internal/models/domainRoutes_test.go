@@ -77,3 +77,25 @@ func TestGetDomainRoutes(t *testing.T) {
 		})
 	}
 }
+
+func TestTrustedProxyConfigValidation(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("ROUTY_DATA_DIR", dir)
+	file := filepath.Join(dir, configFilename)
+	for _, tc := range []struct {
+		cfg   string
+		valid bool
+	}{
+		{"trustedProxies: ['192.0.2.1/32','2001:db8::/64']", true},
+		{"trustedProxies: ['0.0.0.0/0']", false},
+		{"trustedProxies: ['bad']", false},
+	} {
+		if err := os.WriteFile(file, []byte(tc.cfg), 0600); err != nil {
+			t.Fatal(err)
+		}
+		_, err := GetDomainRoutes()
+		if (err == nil) != tc.valid {
+			t.Fatalf("config %q unexpected result %v", tc.cfg, err)
+		}
+	}
+}

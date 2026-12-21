@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/gorilla/mux"
+	"github.com/oorrwullie/routy/internal/identity"
 	"github.com/oorrwullie/routy/internal/logging"
 	"github.com/oorrwullie/routy/internal/models"
 )
@@ -40,11 +41,8 @@ func (r *Routy) handleHttp(router *mux.Router, domain models.Domain, sd models.S
 
 	proxy := &httputil.ReverseProxy{
 		Rewrite: func(req *httputil.ProxyRequest) {
-			req.Out.Header["X-Forwarded"] = req.In.Header["X-Forwarded"]
-			req.Out.Header["X-Forwarded-For"] = req.In.Header["X-Forwarded-For"]
-			req.Out.Header["X-Forwarded-Host"] = req.In.Header["X-Forwarded-Host"]
-			req.Out.Header["X-Forwarded-Proto"] = req.In.Header["X-Forwarded-Proto"]
-			req.SetXForwarded()
+			client, _ := identity.FromRequest(req.In)
+			identity.SetForwarded(req.Out.Header, req.In, client)
 			req.SetURL(targetURL)
 			host, _, _ := net.SplitHostPort(targetURL.Host)
 			req.Out.Host = host
@@ -63,7 +61,8 @@ func (r *Routy) handleHttp(router *mux.Router, domain models.Domain, sd models.S
 	subdomainRouter := router.Host(host).Subrouter()
 	subdomainRouter.PathPrefix(path.Location).HandlerFunc(
 		func(w http.ResponseWriter, req *http.Request) {
-			if r.denyList.IsDenied(logging.GetRequestRemoteAddress(req)) {
+			req, ok := r.admitClient(w, req)
+			if !ok {
 				return
 			}
 

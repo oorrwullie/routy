@@ -1,11 +1,11 @@
 package logging
 
 import (
-	"fmt"
+	"encoding/json"
 	"net/http"
-	"strings"
 	"time"
 
+	"github.com/oorrwullie/routy/internal/identity"
 	"github.com/oorrwullie/routy/internal/models"
 )
 
@@ -16,18 +16,22 @@ func StartAccessLogger(requestChan <-chan *http.Request) error {
 	}
 
 	for request := range requestChan {
-		t := time.Now()
+		entry, err := json.Marshal(struct {
+			Timestamp string
+			IPAddress string
+			URL       string
+			UserAgent string `json:"User-Agent"`
+		}{
+			Timestamp: time.Now().Format("15:04:05 MST 10-02-2006"),
+			IPAddress: GetRequestRemoteAddress(request),
+			URL:       request.URL.String(),
+			UserAgent: request.Header.Get("User-Agent"),
+		})
+		if err != nil {
+			continue
+		}
 
-		entry := fmt.Sprintf(
-			`{"Timestamp": "%s", "IPAddress": "%s", "URL": "%s", "User-Agent": "%s"}
-`,
-			t.Format("15:04:05 MST 10-02-2006"),
-			GetRequestRemoteAddress(request),
-			request.URL.String(),
-			request.Header.Get("User-Agent"),
-		)
-
-		if err := m.WriteToAccessLog(entry); err != nil {
+		if err := m.WriteToAccessLog(string(entry) + "\n"); err != nil {
 			continue
 		}
 	}
@@ -36,27 +40,16 @@ func StartAccessLogger(requestChan <-chan *http.Request) error {
 }
 
 func GetRequestRemoteAddress(r *http.Request) string {
-	hdr := r.Header
-	hdrRealIP := hdr.Get("X-Real-Ip")
-	hdrForwardedFor := hdr.Get("X-Forwarded-For")
-	if hdrRealIP == "" && hdrForwardedFor == "" {
-		return ipAddrFromRemoteAddr(r.RemoteAddr)
+	if client, ok := identity.FromRequest(r); ok {
+		return client.Address.String()
 	}
-	if hdrForwardedFor != "" {
-		parts := strings.Split(hdrForwardedFor, ",")
-		for i, p := range parts {
-			parts[i] = strings.TrimSpace(p)
-		}
-		// TODO: should return first non-local address
-		return parts[0]
-	}
-	return hdrRealIP
+	return ipAddrFromRemoteAddr(r.RemoteAddr)
 }
 
 func ipAddrFromRemoteAddr(s string) string {
-	idx := strings.LastIndex(s, ":")
-	if idx == -1 {
-		return s
+	addr, err := identity.Peer(s)
+	if err != nil {
+		return ""
 	}
-	return s[:idx]
+	return addr.String()
 }

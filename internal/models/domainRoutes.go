@@ -1,6 +1,7 @@
 package models
 
 import (
+	"github.com/oorrwullie/routy/internal/identity"
 	"gopkg.in/yaml.v2"
 )
 
@@ -8,8 +9,9 @@ const configFilename string = "cfg.yaml"
 
 type (
 	Routes struct {
-		Domains   []Domain   `yaml:"domains"`
-		TLSRoutes []TLSRoute `yaml:"tlsRoutes,omitempty"`
+		TrustedProxies []string   `yaml:"trustedProxies,omitempty"`
+		Domains        []Domain   `yaml:"domains"`
+		TLSRoutes      []TLSRoute `yaml:"tlsRoutes,omitempty"`
 	}
 
 	Domain struct {
@@ -71,5 +73,8 @@ func GetDomainRoutes() (*Routes, error) {
 		return nil, err
 	}
 
-	return data, err
+	if _, err := identity.ParseTrustedProxies(data.TrustedProxies); err != nil {
+		return nil, err
+	}
+	return data, nil
 }

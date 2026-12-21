@@ -79,8 +79,30 @@ tlsRoutes:
     target: tls://10.0.0.30:8883
 ```
 
+### Trusted proxies (optional)
+
+By default Routy identifies clients by the immediate socket address. Only configure
+`trustedProxies` when Routy receives HTTP or WebSocket traffic through infrastructure
+you control:
+
+```yaml
+trustedProxies:
+  - 192.0.2.10/32
+  - 2001:db8:1::10/128
+```
+
+Use narrow CIDRs for dedicated proxy hosts, never shared client networks. The first
+trusted ingress must discard incoming provenance and set its verified peer address
+in X-Forwarded-For; each additional trusted proxy appends its verified immediate
+peer. Routy walks from the right through the trusted suffix and rejects missing,
+malformed or entirely trusted chains. It rebuilds X-Forwarded-For and X-Real-IP from
+the selected client and X-Forwarded-Host/Proto from the actual Routy request.
+Restrict backend access to Routy and configure backends to trust only these fields
+from Routy. IP addresses are not authenticated user identities. Raw TLS passthrough
+uses the socket peer only. Leave this setting unset for direct ingress.
+
 ### Deny List
-A typical denyList.json file will look like this:
+A typical denyList.json file will look like this (literal IPv4 or IPv6 addresses only; malformed entries prevent startup):
 ```json
 [
     "100.15.126.231",

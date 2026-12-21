@@ -1,6 +1,10 @@
 package models
 
-import "testing"
+import (
+	"os"
+	"path/filepath"
+	"testing"
+)
 
 func TestDenyListIsDenied(t *testing.T) {
 	t.Parallel()
@@ -40,5 +44,29 @@ func TestDenyListIsDenied(t *testing.T) {
 				t.Fatalf("IsDenied(%q) = %v, want %v", tt.ip, got, tt.want)
 			}
 		})
+	}
+}
+
+func TestDenyListNormalizesLoadedAddresses(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("ROUTY_DATA_DIR", dir)
+	file := filepath.Join(dir, denyListFilename)
+	if err := os.WriteFile(file, []byte(`["::ffff:192.0.2.1","2001:0db8:0:0::1"]`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	list, err := GetDenyList()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, addr := range []string{"192.0.2.1", "::ffff:192.0.2.1", "2001:db8::1"} {
+		if !list.IsDenied(addr) {
+			t.Fatalf("not denied: %s", addr)
+		}
+	}
+	if err := os.WriteFile(file, []byte(`["not-an-address"]`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := GetDenyList(); err == nil {
+		t.Fatal("accepted invalid deny list")
 	}
 }
