@@ -3,6 +3,7 @@ package handlers
 import (
 	"context"
 	"fmt"
+	"errors"
 	"net"
 	"net/http"
 	"net/netip"
@@ -14,7 +15,6 @@ import (
 	"github.com/oorrwullie/routy/internal/models"
 
 	"github.com/gorilla/mux"
-	"golang.org/x/sync/errgroup"
 )
 
 // Routy is the main struct for the router
@@ -57,51 +57,71 @@ func NewRouty() (*Routy, error) {
 
 // Route starts the routing process
 func (r *Routy) Route() error {
+	return r.RouteContext(context.Background())
+}
+
+// RouteContext owns the primary HTTP and HTTPS listeners.
+func (r *Routy) RouteContext(ctx context.Context) error {
 	router := mux.NewRouter()
-	g, _ := errgroup.WithContext(context.Background())
-
 	r.collectHostnames()
-
 	certManager, err := r.getCertManager()
 	if err != nil {
 		return err
 	}
-
-	r.registerHTTPRoutes(router)
 	defer r.closeUpstreamTransports()
 
-	// Listen for plain HTTP traffic and redirect/challenge through autocert.
-	g.Go(func() error {
-		httpServer := boundedHTTPServer(":http", certManager.HTTPHandler(nil))
-
-		if err := httpServer.ListenAndServe(); err != nil && err != http.ErrServerClosed {
-			r.LogEvent(logging.EventLogMessage{
-				Level:   "ERROR",
-				Caller:  "Route()->httpServer.ListenAndServe()",
-				Message: fmt.Sprintf("failed to start http server: %v", err),
-			})
-			return err
-		}
-		return nil
-	})
-
-	tcpListener, err := net.Listen("tcp", ":https")
+	plain, err := net.Listen("tcp", ":http")
 	if err != nil {
 		return err
 	}
+	defer func() { _ = plain.Close() }()
+	secure, err := net.Listen("tcp", ":https")
+	if err != nil {
+		return err
+	}
+	defer func() { _ = secure.Close() }()
+	tlsListener := newHybridTLSListener(secure, r)
+	defer func() { _ = tlsListener.Close() }()
 
-	tlsListener := newHybridTLSListener(tcpListener, r)
-
+	r.registerHTTPRoutes(router)
+	httpServer := boundedHTTPServer("", certManager.HTTPHandler(nil))
 	server := boundedHTTPServer("", router)
 	server.TLSConfig = certManager.TLSConfig()
+	return servePrimary(ctx, httpServer, server, plain, tlsListener)
+}
 
-	// ServeTLS receives only the connections that are not selected for raw TLS
-	// passthrough by the hybrid listener.
-	g.Go(func() error {
-		return server.ServeTLS(tlsListener, "", "")
-	})
-
-	return g.Wait()
+func servePrimary(ctx context.Context, plainServer, tlsServer *http.Server, plain, secure net.Listener) error {
+	results := make(chan error, 2)
+	go func() { results <- plainServer.Serve(plain) }()
+	go func() { results <- tlsServer.ServeTLS(secure, "", "") }()
+	var first error
+	remaining := 2
+	select {
+	case <-ctx.Done():
+	case first = <-results:
+		remaining--
+	}
+	drain, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	shutdown := make(chan error, 2)
+	for _, server := range []*http.Server{plainServer, tlsServer} {
+		go func(s *http.Server) {
+			err := s.Shutdown(drain)
+			if err != nil {
+				_ = s.Close()
+			}
+			shutdown <- err
+		}(server)
+	}
+	for i := 0; i < 2; i++ {
+		first = errors.Join(first, <-shutdown)
+	}
+	for i := 0; i < remaining; i++ {
+		if err := <-results; !errors.Is(err, http.ErrServerClosed) {
+			first = errors.Join(first, err)
+		}
+	}
+	return first
 }
 
 func (r *Routy) collectHostnames() {
