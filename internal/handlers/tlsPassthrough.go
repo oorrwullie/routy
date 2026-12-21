@@ -3,10 +3,12 @@ package handlers
 import (
 	"bufio"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"io"
 	"net"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/oorrwullie/routy/internal/logging"
@@ -26,37 +28,177 @@ func (c *bufferedConn) Read(p []byte) (int, error) {
 	return c.Conn.Read(p)
 }
 
+const (
+	defaultTLSAdmissionLimit   = 64
+	defaultTLSAdmissionTimeout = 5 * time.Second
+)
+
 type hybridTLSListener struct {
 	net.Listener
 	routy             *Routy
 	passthroughRoutes map[string]string
+
+	timeout   time.Duration
+	slots     chan struct{}
+	ready     chan *bufferedConn
+	done      chan struct{}
+	startOnce sync.Once
+	closeOnce sync.Once
+	mu        sync.Mutex
+	pending   map[net.Conn]struct{}
+	acceptErr error
+	closeErr  error
 }
 
 func (l *hybridTLSListener) Accept() (net.Conn, error) {
+	l.startOnce.Do(func() { go l.run() })
+	select {
+	case conn := <-l.ready:
+		// Claim ownership under the same lock that closes pending sockets.
+		l.mu.Lock()
+		defer l.mu.Unlock()
+		select {
+		case <-l.done:
+			return nil, l.closedError()
+		default:
+			delete(l.pending, conn.Conn)
+			return conn, nil
+		}
+	case <-l.done:
+		l.mu.Lock()
+		defer l.mu.Unlock()
+		return nil, l.closedError()
+	}
+}
+
+// closedError must be called with mu held.
+func (l *hybridTLSListener) closedError() error {
+	if l.acceptErr != nil {
+		return l.acceptErr
+	}
+	return net.ErrClosed
+}
+
+func (l *hybridTLSListener) run() {
+	var delay time.Duration
 	for {
 		conn, err := l.Listener.Accept()
 		if err != nil {
-			return nil, err
-		}
-
-		reader := bufio.NewReader(conn)
-		sni, err := peekClientHelloSNI(reader)
-		if err != nil {
-			l.routy.EventLog <- logging.EventLogMessage{
-				Level:   "WARN",
-				Caller:  "hybridTLSListener.Accept()->peekClientHelloSNI()",
-				Message: fmt.Sprintf("could not read TLS SNI from %s: %v", conn.RemoteAddr(), err),
+			// Preserve recovery from transient accept errors, with bounded backoff.
+			var temporary interface{ Temporary() bool }
+			if errors.As(err, &temporary) && temporary.Temporary() {
+				if delay == 0 {
+					delay = 5 * time.Millisecond
+				} else {
+					delay = min(2*delay, time.Second)
+				}
+				select {
+				case <-time.After(delay):
+					continue
+				case <-l.done:
+					return
+				}
 			}
-			return &bufferedConn{Conn: conn, reader: reader}, nil
+			l.mu.Lock()
+			l.acceptErr = err
+			l.mu.Unlock()
+			_ = l.Close()
+			return
 		}
-
-		if target, ok := l.passthroughRoutes[strings.ToLower(sni)]; ok {
-			go l.routy.proxyTLS(&bufferedConn{Conn: conn, reader: reader}, sni, target)
-			continue
+		delay = 0
+		select {
+		case l.slots <- struct{}{}:
+			l.mu.Lock()
+			select {
+			case <-l.done:
+				l.mu.Unlock()
+				<-l.slots
+				_ = conn.Close()
+				return
+			default:
+				l.pending[conn] = struct{}{}
+				l.mu.Unlock()
+			}
+			go l.classify(conn)
+		default:
+			// Do not queue unlimited connections or classification goroutines.
+			_ = conn.Close()
 		}
-
-		return &bufferedConn{Conn: conn, reader: reader}, nil
 	}
+}
+
+func (l *hybridTLSListener) classify(conn net.Conn) {
+	defer func() { <-l.slots }()
+	// Own the socket until it is handed to the next stage.
+	owned := true
+	defer func() {
+		if owned {
+			l.mu.Lock()
+			delete(l.pending, conn)
+			_ = conn.Close()
+			l.mu.Unlock()
+		}
+	}()
+	if err := conn.SetReadDeadline(time.Now().Add(l.timeout)); err != nil {
+		return
+	}
+	reader := bufio.NewReader(conn)
+	sni, err := peekClientHelloSNI(reader)
+	if err != nil {
+		var netErr net.Error
+		if errors.As(err, &netErr) && netErr.Timeout() {
+			return
+		}
+		// Preserve existing TLS termination fallback; the admission path must
+		// not depend on the availability of the event logger.
+		select {
+		case l.routy.EventLog <- logging.EventLogMessage{
+			Level:   "WARN",
+			Caller:  "hybridTLSListener.classify()",
+			Message: fmt.Sprintf("could not read TLS SNI from %s: %v", conn.RemoteAddr(), err),
+		}:
+		default:
+		}
+	}
+	if err := conn.SetReadDeadline(time.Time{}); err != nil {
+		return
+	}
+
+	buffered := &bufferedConn{Conn: conn, reader: reader}
+	if target, ok := l.passthroughRoutes[strings.ToLower(sni)]; err == nil && ok {
+		l.mu.Lock()
+		defer l.mu.Unlock()
+		select {
+		case <-l.done:
+			return
+		default:
+			// Commit the handoff before Close can close pending sockets.
+			delete(l.pending, conn)
+			owned = false
+			go l.routy.proxyTLS(buffered, sni, target)
+			return
+		}
+	}
+	select {
+	case l.ready <- buffered:
+		// Accept now owns the claim; until then Close owns the pending socket.
+		owned = false
+	case <-l.done:
+	}
+}
+
+func (l *hybridTLSListener) Close() error {
+	l.closeOnce.Do(func() {
+		l.mu.Lock()
+		close(l.done)
+		for conn := range l.pending {
+			_ = conn.Close()
+			delete(l.pending, conn)
+		}
+		l.mu.Unlock()
+		l.closeErr = l.Listener.Close()
+	})
+	return l.closeErr
 }
 
 func (r *Routy) getPassthroughRouteMap() map[string]string {
@@ -259,9 +401,22 @@ func parseServerNameExtension(data []byte) (string, error) {
 }
 
 func newHybridTLSListener(listener net.Listener, routy *Routy) net.Listener {
+	routes := routy.getPassthroughRouteMap()
+	if len(routes) == 0 {
+		return listener
+	}
+	return newTLSAdmissionListener(listener, routy, routes, defaultTLSAdmissionLimit, defaultTLSAdmissionTimeout)
+}
+
+func newTLSAdmissionListener(listener net.Listener, routy *Routy, routes map[string]string, limit int, timeout time.Duration) *hybridTLSListener {
 	return &hybridTLSListener{
 		Listener:          listener,
 		routy:             routy,
-		passthroughRoutes: routy.getPassthroughRouteMap(),
+		passthroughRoutes: routes,
+		timeout:           timeout,
+		slots:             make(chan struct{}, limit),
+		ready:             make(chan *bufferedConn),
+		done:              make(chan struct{}),
+		pending:           make(map[net.Conn]struct{}),
 	}
 }
