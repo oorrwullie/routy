@@ -19,9 +19,10 @@ import (
 
 // Routy is the main struct for the router
 type Routy struct {
-	accessLog      chan *http.Request
+	accessLog      chan logging.AccessLogEntry
+	eventLog       chan logging.EventLogMessage
+	logState       logLifecycle
 	denyList       *models.DenyList
-	EventLog       chan logging.EventLogMessage
 	hostnames      []string
 	routes         *models.Routes
 	trustedProxies []netip.Prefix
@@ -45,33 +46,13 @@ func NewRouty() (*Routy, error) {
 		return nil, err
 	}
 
-	accessLog := make(chan *http.Request)
-
-	// start the access logger
-	go func() {
-		err := logging.StartAccessLogger(accessLog)
-		if err != nil {
-			return
-		}
-	}()
-
-	eventLog := make(chan logging.EventLogMessage)
-
-	// start the event logger
-	go func() {
-		err := logging.StartEventLogger(eventLog)
-		if err != nil {
-			return
-		}
-	}()
-
-	return &Routy{
-		EventLog:       eventLog,
-		accessLog:      accessLog,
+	r := &Routy{
 		denyList:       denyList,
 		routes:         routes,
 		trustedProxies: trustedProxies,
-	}, nil
+	}
+	r.startLogging()
+	return r, nil
 }
 
 // Route starts the routing process
@@ -94,11 +75,11 @@ func (r *Routy) Route() error {
 		httpServer := boundedHTTPServer(":http", certManager.HTTPHandler(nil))
 
 		if err := httpServer.ListenAndServe(); err != nil && err != http.ErrServerClosed {
-			r.EventLog <- logging.EventLogMessage{
+			r.LogEvent(logging.EventLogMessage{
 				Level:   "ERROR",
 				Caller:  "Route()->httpServer.ListenAndServe()",
 				Message: fmt.Sprintf("failed to start http server: %v", err),
-			}
+			})
 			return err
 		}
 		return nil
@@ -176,6 +157,7 @@ func (r *Routy) registerHTTPRoutes(router *mux.Router) {
 func boundedHTTPServer(addr string, handler http.Handler) *http.Server {
 	return &http.Server{
 		Addr: addr, Handler: handler,
+		ErrorLog:          logging.DiagnosticLogger(),
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       90 * time.Second,
 		HTTP2:             &http.HTTP2Config{SendPingTimeout: 30 * time.Second, PingTimeout: 10 * time.Second, WriteByteTimeout: 30 * time.Second},

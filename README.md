@@ -173,3 +173,16 @@ A typical denyList.json file will look like this (literal IPv4 or IPv6 addresses
 
 ## License
 Licensed under the [MIT License](http://github.com/oorrwullie/routy/blob/master/LICENSE).
+
+### Logging under load
+
+Access and event logs use independent 256-record queues and buffered JSON-line
+writers, flushed every second and on clean shutdown. A full queue drops new
+records instead of delaying proxy traffic; enqueue-drop counts are reported on
+shutdown. Sink failures are reported to stderr on a best-effort bounded queue and
+retry after one second. I/O errors
+can lose buffered records separately from enqueue drops. Access records store
+bounded request metadata and the escaped URL path, without URL queries,
+userinfo, Authorization or Cookie headers. Avoid placing credentials in URL
+paths or arbitrary diagnostic strings. Log files still require operator-managed
+retention; graceful listener shutdown is handled separately.

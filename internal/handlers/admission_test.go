@@ -36,7 +36,7 @@ func TestAdmissionIndependentClients(t *testing.T) {
 	}
 	defer func() { _ = listener.Close() }()
 	raw := &acceptedSignalListener{Listener: listener, accepted: make(chan struct{}, 2)}
-	h := newTLSAdmissionListener(raw, &Routy{EventLog: make(chan logging.EventLogMessage, 4)}, map[string]string{"unused.example": "127.0.0.1:1"}, 4, time.Second)
+	h := newTLSAdmissionListener(raw, &Routy{eventLog: make(chan logging.EventLogMessage, 4)}, map[string]string{"unused.example": "127.0.0.1:1"}, 4, time.Second)
 	defer func() { _ = h.Close() }()
 	done := make(chan net.Conn, 1)
 	go func() { conn, _ := h.Accept(); done <- conn }()
@@ -250,7 +250,7 @@ func TestAdmissionPassthroughPreservesClientHello(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	r := &Routy{denyList: &models.DenyList{}, EventLog: make(chan logging.EventLogMessage, 4)}
+	r := &Routy{denyList: &models.DenyList{}, eventLog: make(chan logging.EventLogMessage, 4)}
 	h := newTLSAdmissionListener(raw, r, map[string]string{"passthrough.test": backend.Addr().String()}, 2, time.Second)
 	defer func() { _ = h.Close() }()
 	accepted := make(chan net.Conn, 1)

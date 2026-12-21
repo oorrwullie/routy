@@ -140,7 +140,7 @@ func TestConfiguredCORSPolicyOwnsResponse(t *testing.T) {
 	defer backend.Close()
 	cfg := &models.CORSConfig{AllowOrigins: []string{"https://allowed.example"}, AllowCredentials: true, AllowMethods: []string{"GET", "POST"}, AllowHeaders: []string{"Content-Type", "Authorization"}}
 	domain := models.Domain{Name: "example.test", Subdomains: []models.Subdomain{{Name: "api", CORS: cfg, Paths: []models.Path{{Location: "/", Target: backend.URL}}}}}
-	r := &Routy{routes: &models.Routes{Domains: []models.Domain{domain}}, denyList: &models.DenyList{}, accessLog: make(chan *http.Request, 20), EventLog: make(chan logging.EventLogMessage, 20)}
+	r := &Routy{routes: &models.Routes{Domains: []models.Domain{domain}}, denyList: &models.DenyList{}, accessLog: make(chan logging.AccessLogEntry, 20), eventLog: make(chan logging.EventLogMessage, 20)}
 	router := mux.NewRouter()
 	r.registerHTTPRoutes(router)
 	for _, tc := range []struct {
@@ -231,7 +231,7 @@ func TestCORSInformationalAndTrailers(t *testing.T) {
 	defer backend.Close()
 	cfg := &models.CORSConfig{AllowOrigins: []string{"https://allowed.example"}, AllowCredentials: true}
 	domain := models.Domain{Name: "example.test", Subdomains: []models.Subdomain{{Name: "api", CORS: cfg, Paths: []models.Path{{Location: "/", Target: backend.URL}}}}}
-	r := &Routy{routes: &models.Routes{Domains: []models.Domain{domain}}, denyList: &models.DenyList{}, accessLog: make(chan *http.Request, 2), EventLog: make(chan logging.EventLogMessage, 2)}
+	r := &Routy{routes: &models.Routes{Domains: []models.Domain{domain}}, denyList: &models.DenyList{}, accessLog: make(chan logging.AccessLogEntry, 2), eventLog: make(chan logging.EventLogMessage, 2)}
 	router := mux.NewRouter()
 	r.registerHTTPRoutes(router)
 	server := httptest.NewServer(router)

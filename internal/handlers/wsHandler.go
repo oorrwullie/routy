@@ -16,11 +16,11 @@ func (r *Routy) handleWebSocket(path models.Path) {
 
 	go func(path models.Path) {
 		if err := boundedHTTPServer(fmt.Sprintf(":%d", path.ListenPort), nil).ListenAndServe(); err != nil && err != http.ErrServerClosed {
-			r.EventLog <- logging.EventLogMessage{
+			r.LogEvent(logging.EventLogMessage{
 				Level:   "ERROR",
 				Caller:  "handleWebSocket()->http.ListenAndServe()",
 				Message: fmt.Sprintf("failed to start websocket server: %v", err),
-			}
+			})
 		}
 	}(path)
 }
@@ -33,7 +33,7 @@ func (r *Routy) wsHandleFunc(path models.Path) func(http.ResponseWriter, *http.R
 			return
 		}
 
-		r.accessLog <- req
+		r.logAccess(req)
 
 		var upgrader = websocket.Upgrader{
 			HandshakeTimeout: 10 * time.Second,
@@ -45,11 +45,11 @@ func (r *Routy) wsHandleFunc(path models.Path) func(http.ResponseWriter, *http.R
 		conn, err := upgrader.Upgrade(w, req, nil)
 		if err != nil {
 			msg := fmt.Sprintf("Error upgrading connection to WebSocket: %v", err)
-			r.EventLog <- logging.EventLogMessage{
+			r.LogEvent(logging.EventLogMessage{
 				Level:   "ERROR",
 				Caller:  "handleWebSocket()->upgrader.Upgrade()",
 				Message: msg,
-			}
+			})
 
 			return
 		}
@@ -63,11 +63,11 @@ func (r *Routy) wsHandleFunc(path models.Path) func(http.ResponseWriter, *http.R
 		targetWs, _, err := websocket.DefaultDialer.DialContext(req.Context(), path.Target, headers)
 		if err != nil {
 			msg := fmt.Sprintf("Error connecting to target server: %v", err)
-			r.EventLog <- logging.EventLogMessage{
+			r.LogEvent(logging.EventLogMessage{
 				Level:   "ERROR",
 				Caller:  "handleWebSocket()->websocket.DefaultDialer.Dial()",
 				Message: msg,
-			}
+			})
 
 			return
 		}
@@ -88,11 +88,11 @@ func (r *Routy) wsHandleFunc(path models.Path) func(http.ResponseWriter, *http.R
 				_, message, err := conn.ReadMessage()
 				if err != nil {
 					msg := fmt.Sprintf("Error receiving message from client: %v", err)
-					r.EventLog <- logging.EventLogMessage{
+					r.LogEvent(logging.EventLogMessage{
 						Level:   "ERROR",
 						Caller:  "handleWebSocket()->conn.ReadMessage()",
 						Message: msg,
-					}
+					})
 
 					return
 				}
@@ -100,11 +100,11 @@ func (r *Routy) wsHandleFunc(path models.Path) func(http.ResponseWriter, *http.R
 				err = targetWs.WriteMessage(websocket.TextMessage, message)
 				if err != nil {
 					msg := fmt.Sprintf("Error sending message to target server: %v", err)
-					r.EventLog <- logging.EventLogMessage{
+					r.LogEvent(logging.EventLogMessage{
 						Level:   "ERROR",
 						Caller:  "handleWebSocket()->targetWs.WriteMessage()",
 						Message: msg,
-					}
+					})
 
 					return
 				}
@@ -115,11 +115,11 @@ func (r *Routy) wsHandleFunc(path models.Path) func(http.ResponseWriter, *http.R
 			_, message, err := targetWs.ReadMessage()
 			if err != nil {
 				msg := fmt.Sprintf("Error receiving message from target server: %v", err)
-				r.EventLog <- logging.EventLogMessage{
+				r.LogEvent(logging.EventLogMessage{
 					Level:   "ERROR",
 					Caller:  "handleWebSocket()->targetWs.ReadMessage()",
 					Message: msg,
-				}
+				})
 
 				return
 			}
@@ -127,11 +127,11 @@ func (r *Routy) wsHandleFunc(path models.Path) func(http.ResponseWriter, *http.R
 			err = conn.WriteMessage(websocket.TextMessage, message)
 			if err != nil {
 				msg := fmt.Sprintf("Error sending message to client: %v", err)
-				r.EventLog <- logging.EventLogMessage{
+				r.LogEvent(logging.EventLogMessage{
 					Level:   "ERROR",
 					Caller:  "handleWebSocket()->conn.WriteMessage()",
 					Message: msg,
-				}
+				})
 
 				return
 			}

@@ -22,7 +22,7 @@ import (
 func testTransportRouter(t *testing.T, paths []models.Path) (*Routy, *mux.Router) {
 	t.Helper()
 	d := models.Domain{Name: "public.example", Paths: paths}
-	r := &Routy{routes: &models.Routes{Domains: []models.Domain{d}}, denyList: &models.DenyList{}, accessLog: make(chan *http.Request, 100), EventLog: make(chan logging.EventLogMessage, 20)}
+	r := &Routy{routes: &models.Routes{Domains: []models.Domain{d}}, denyList: &models.DenyList{}, accessLog: make(chan logging.AccessLogEntry, 100), eventLog: make(chan logging.EventLogMessage, 20)}
 	router := mux.NewRouter()
 	r.registerHTTPRoutes(router)
 	t.Cleanup(r.closeUpstreamTransports)
