@@ -101,9 +101,16 @@ The configured target URL selects the actual upstream host, port, path,
 and TLS verification identity. Routy preserves the configured public
 hostname as the outgoing HTTP Host header. HTTPS upstreams use normal
 certificate validation and negotiate HTTP/2 when supported; plain HTTP
-uses HTTP/1.1. Routes share a bounded idle connection pool (100 total,
-16 per upstream), with independent context-aware dials. Environment
-proxy variables do not redirect configured backend traffic.
+uses HTTP/1.1. HTTP/1 routes share bounded idle connection caches per protocol policy
+(100 idle connections per policy, 16 per upstream); HTTP/2 uses its own
+idle expiry. All modes have independent context-aware dials. Environment proxy variables do not redirect configured backend traffic.
+
+Optional per-path `upstreamProtocol` values: `auto` (default, HTTP/1 or
+negotiated TLS HTTP/2), `http1` (force HTTP/1), `h2` (require TLS HTTP/2
+with ALPN and normal certificate validation), and `h2c` (prior-knowledge
+plaintext HTTP/2, only explicit private or loopback IP literal HTTP targets).
+Explicit h2 and h2c do not downgrade. Use h2c only on a trusted network;
+it provides no transport encryption or peer authentication.
 
 ### CORS policy
 

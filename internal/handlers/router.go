@@ -26,7 +26,7 @@ type Routy struct {
 	routes         *models.Routes
 	trustedProxies []netip.Prefix
 	transportOnce  sync.Once
-	transport      *http.Transport
+	transports     map[string]*http.Transport
 }
 
 // NewRouty creates a new instance of the Routy struct
@@ -87,7 +87,7 @@ func (r *Routy) Route() error {
 	}
 
 	r.registerHTTPRoutes(router)
-	defer r.getUpstreamTransport().CloseIdleConnections()
+	defer r.closeUpstreamTransports()
 
 	// Listen for plain HTTP traffic and redirect/challenge through autocert.
 	g.Go(func() error {

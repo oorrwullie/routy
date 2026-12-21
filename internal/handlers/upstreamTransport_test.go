@@ -25,7 +25,7 @@ func testTransportRouter(t *testing.T, paths []models.Path) (*Routy, *mux.Router
 	r := &Routy{routes: &models.Routes{Domains: []models.Domain{d}}, denyList: &models.DenyList{}, accessLog: make(chan *http.Request, 100), EventLog: make(chan logging.EventLogMessage, 20)}
 	router := mux.NewRouter()
 	r.registerHTTPRoutes(router)
-	t.Cleanup(r.getUpstreamTransport().CloseIdleConnections)
+	t.Cleanup(r.closeUpstreamTransports)
 	return r, router
 }
 func requestProxy(router http.Handler, path string) *httptest.ResponseRecorder {

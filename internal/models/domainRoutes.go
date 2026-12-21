@@ -41,10 +41,11 @@ type (
 	}
 
 	Path struct {
-		Location   string `yaml:"location"`
-		Upgrade    bool   `yaml:"upgrade"`
-		Target     string `yaml:"target"`
-		ListenPort int    `yaml:"listenPort,omitempty"`
+		Location         string `yaml:"location"`
+		Upgrade          bool   `yaml:"upgrade"`
+		Target           string `yaml:"target"`
+		ListenPort       int    `yaml:"listenPort,omitempty"`
+		UpstreamProtocol string `yaml:"upstreamProtocol,omitempty"`
 	}
 
 	// TLSRoute is a raw TLS passthrough route. Routy reads the SNI from the

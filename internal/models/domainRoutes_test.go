@@ -173,3 +173,27 @@ func TestStrictRouteConfiguration(t *testing.T) {
 		t.Fatalf("sample config invalid: %v", err)
 	}
 }
+
+func TestUpstreamProtocolValidation(t *testing.T) {
+	for _, tc := range []struct {
+		p     Path
+		valid bool
+	}{
+		{Path{Target: "https://backend.example", UpstreamProtocol: "auto"}, true},
+		{Path{Target: "http://backend.example", UpstreamProtocol: "http1"}, true},
+		{Path{Target: "https://backend.example", UpstreamProtocol: "h2"}, true},
+		{Path{Target: "http://backend.example", UpstreamProtocol: "h2"}, false},
+		{Path{Target: "http://192.168.0.2:8080", UpstreamProtocol: "h2c"}, true},
+		{Path{Target: "http://[fd00::1]:8080", UpstreamProtocol: "h2c"}, true},
+		{Path{Target: "http://127.0.0.1:8080", UpstreamProtocol: "h2c"}, true},
+		{Path{Target: "http://203.0.113.2:8080", UpstreamProtocol: "h2c"}, false},
+		{Path{Target: "http://backend.example", UpstreamProtocol: "h2c"}, false},
+		{Path{Target: "https://192.168.0.2", UpstreamProtocol: "h2c"}, false},
+		{Path{Target: "ws://localhost:9000", Upgrade: true, UpstreamProtocol: "http1"}, false},
+		{Path{Target: "http://backend.example", UpstreamProtocol: "http3"}, false},
+	} {
+		if err := validateUpstreamProtocol(tc.p); (err == nil) != tc.valid {
+			t.Fatalf("%+v valid=%t: %v", tc.p, tc.valid, err)
+		}
+	}
+}
