@@ -1,6 +1,7 @@
 package models
 
 import (
+	"fmt"
 	"github.com/oorrwullie/routy/internal/identity"
 	"gopkg.in/yaml.v2"
 )
@@ -75,6 +76,17 @@ func GetDomainRoutes() (*Routes, error) {
 
 	if _, err := identity.ParseTrustedProxies(data.TrustedProxies); err != nil {
 		return nil, err
+	}
+	for _, domain := range data.Domains {
+		for _, subdomain := range domain.Subdomains {
+			if cfg := subdomain.CORS; cfg != nil && cfg.AllowCredentials {
+				for _, origin := range cfg.AllowOrigins {
+					if origin == "*" {
+						return nil, fmt.Errorf("CORS for %s.%s: wildcard origins cannot be used with credentials", subdomain.Name, domain.Name)
+					}
+				}
+			}
+		}
 	}
 	return data, nil
 }

@@ -79,6 +79,15 @@ tlsRoutes:
     target: tls://10.0.0.30:8883
 ```
 
+### CORS policy
+
+When a subdomain configures CORS, Routy owns the response's CORS headers;
+upstream CORS headers are discarded. Credentialed requests require explicit
+origins (a wildcard with credentials is rejected at startup). Browser
+preflights must match the configured origin, method and requested headers.
+Ordinary OPTIONS requests continue to the upstream. Without a Routy CORS
+policy, the upstream remains responsible for its own CORS headers.
+
 ### Connection safety defaults
 
 Routy bounds inbound HTTP/1 header reads and TLS handshakes to 10 seconds,
