@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"bufio"
+	"context"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -51,6 +52,10 @@ type hybridTLSListener struct {
 	closeOnce sync.Once
 	mu        sync.Mutex
 	pending   map[net.Conn]struct{}
+	active map[net.Conn]struct{}
+	workers sync.WaitGroup
+	ctx context.Context
+	cancel context.CancelFunc
 	acceptErr error
 	closeErr  error
 }
@@ -122,6 +127,7 @@ func (l *hybridTLSListener) run() {
 				return
 			default:
 				l.pending[conn] = struct{}{}
+				l.workers.Add(1)
 				l.mu.Unlock()
 			}
 			go l.classify(conn)
@@ -133,6 +139,7 @@ func (l *hybridTLSListener) run() {
 }
 
 func (l *hybridTLSListener) classify(conn net.Conn) {
+	defer l.workers.Done()
 	defer func() { <-l.slots }()
 	// Own the socket until it is handed to the next stage.
 	owned := true
@@ -182,9 +189,12 @@ func (l *hybridTLSListener) classify(conn net.Conn) {
 			}
 			delete(l.pending, conn)
 			owned = false
+			l.active[conn] = struct{}{}
+			l.workers.Add(1)
 			go func() {
-				defer func() { <-l.sessions }()
-				l.routy.proxyTLS(buffered, sni, target)
+				defer l.workers.Done()
+				defer func() { <-l.sessions; l.mu.Lock(); delete(l.active, conn); l.mu.Unlock() }()
+				l.routy.proxyTLSContext(l.ctx, buffered, sni, target)
 			}()
 			return
 		}
@@ -201,12 +211,15 @@ func (l *hybridTLSListener) Close() error {
 	l.closeOnce.Do(func() {
 		l.mu.Lock()
 		close(l.done)
+		l.cancel()
+		for conn := range l.active { _ = conn.Close() }
 		for conn := range l.pending {
 			_ = conn.Close()
 			delete(l.pending, conn)
 		}
 		l.mu.Unlock()
 		l.closeErr = l.Listener.Close()
+		l.workers.Wait()
 	})
 	return l.closeErr
 }
@@ -230,6 +243,10 @@ func (r *Routy) getPassthroughRouteMap() map[string]string {
 }
 
 func (r *Routy) proxyTLS(client net.Conn, sni, target string) {
+	r.proxyTLSContext(context.Background(), client, sni, target)
+}
+
+func (r *Routy) proxyTLSContext(ctx context.Context, client net.Conn, sni, target string) {
 	defer func() {
 		_ = client.Close()
 	}()
@@ -238,7 +255,7 @@ func (r *Routy) proxyTLS(client net.Conn, sni, target string) {
 		return
 	}
 
-	backend, err := net.DialTimeout("tcp", target, 10*time.Second)
+	backend, err := (&net.Dialer{Timeout: 10*time.Second}).DialContext(ctx, "tcp", target)
 	if err != nil {
 		r.tryTLSEvent(logging.EventLogMessage{
 			Level: "ERROR", Caller: "proxyTLS()->net.DialTimeout()", Message: fmt.Sprintf("failed to connect TLS passthrough route %s -> %s: %v", sni, target, err),
@@ -468,7 +485,9 @@ func newHybridTLSListener(listener net.Listener, routy *Routy) net.Listener {
 }
 
 func newTLSAdmissionListener(listener net.Listener, routy *Routy, routes map[string]string, limit int, timeout time.Duration) *hybridTLSListener {
+	ctx, cancel := context.WithCancel(context.Background())
 	return &hybridTLSListener{
+		ctx: ctx, cancel: cancel, active: make(map[net.Conn]struct{}),
 		Listener:          listener,
 		routy:             routy,
 		passthroughRoutes: routes,
