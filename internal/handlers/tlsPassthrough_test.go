@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"crypto/tls"
+	"errors"
 	"net"
 	"testing"
 	"time"
@@ -66,6 +67,10 @@ func tlsClientHelloBytes(serverName string) ([]byte, error) {
 	}
 
 	_ = serverConn.Close()
-	<-errCh
+	// The server side is closed after capturing the ClientHello, so the
+	// interrupted handshake must return an error.
+	if err := <-errCh; err == nil {
+		return nil, errors.New("unexpected completed TLS handshake")
+	}
 	return buf[:n], nil
 }
