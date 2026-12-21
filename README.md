@@ -95,6 +95,16 @@ passthrough routes for the same hostname.
 The deny list is optional only when absent; malformed, unreadable or broken
 configuration files fail startup rather than silently weakening policy.
 
+### Upstream transport
+
+The configured target URL selects the actual upstream host, port, path,
+and TLS verification identity. Routy preserves the configured public
+hostname as the outgoing HTTP Host header. HTTPS upstreams use normal
+certificate validation and negotiate HTTP/2 when supported; plain HTTP
+uses HTTP/1.1. Routes share a bounded idle connection pool (100 total,
+16 per upstream), with independent context-aware dials. Environment
+proxy variables do not redirect configured backend traffic.
+
 ### CORS policy
 
 When a subdomain configures CORS, Routy owns the response's CORS headers;
