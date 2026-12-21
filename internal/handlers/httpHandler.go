@@ -3,7 +3,6 @@ package handlers
 import (
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"net/http/httputil"
 	"net/url"
@@ -30,26 +29,20 @@ func (r *Routy) handleHttp(router *mux.Router, domain models.Domain, sd models.S
 		return
 	}
 
-	_, port, _ := net.SplitHostPort(targetURL.Host)
-
-	var h string
-	if sd.Name == domain.Name {
-		h = domain.Name
-	} else {
-		h = fmt.Sprintf("%s.%s", sd.Name, domain.Name)
+	host := domain.Name
+	if sd.Name != domain.Name {
+		host = fmt.Sprintf("%s.%s", sd.Name, domain.Name)
 	}
-
-	targetURL.Host = net.JoinHostPort(h, port)
 
 	proxy := &httputil.ReverseProxy{
 		Rewrite: func(req *httputil.ProxyRequest) {
 			client, _ := identity.FromRequest(req.In)
 			identity.SetForwarded(req.Out.Header, req.In, client)
 			req.SetURL(targetURL)
-			host, _, _ := net.SplitHostPort(targetURL.Host)
+			// Keep the public HTTP authority without changing upstream TLS identity.
 			req.Out.Host = host
 		},
-		Transport: r.getDnsResolver(),
+		Transport: r.getUpstreamTransport(),
 		ModifyResponse: func(resp *http.Response) error {
 			if sd.CORS != nil {
 				stripCORSHeaders(resp.Header)
@@ -60,14 +53,6 @@ func (r *Routy) handleHttp(router *mux.Router, domain models.Domain, sd models.S
 			}
 			return nil
 		},
-	}
-
-	var host string
-
-	if sd.Name == domain.Name {
-		host = domain.Name
-	} else {
-		host = fmt.Sprintf("%s.%s", sd.Name, domain.Name)
 	}
 
 	subdomainRouter := router.Host(host).Subrouter()

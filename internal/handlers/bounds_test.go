@@ -56,7 +56,7 @@ func TestBoundedHTTPServer(t *testing.T) {
 
 func TestUpstreamBounds(t *testing.T) {
 	r := &Routy{routes: &models.Routes{}}
-	tr := r.getDnsResolver()
+	tr := r.getUpstreamTransport()
 	defer tr.CloseIdleConnections()
 	if tr.TLSHandshakeTimeout <= 0 || tr.ResponseHeaderTimeout <= 0 || tr.IdleConnTimeout <= 0 || tr.MaxIdleConns <= 0 {
 		t.Fatal("unbounded transport")
