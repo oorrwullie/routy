@@ -34,6 +34,11 @@ func (r *Routy) handleHttp(router *mux.Router, domain models.Domain, sd models.S
 		host = fmt.Sprintf("%s.%s", sd.Name, domain.Name)
 	}
 
+	transport := r.getTransportForProtocol(path.UpstreamProtocol)
+	if transport == nil {
+		r.EventLog <- logging.EventLogMessage{Level: "ERROR", Caller: "handleHttp", Message: "invalid upstream protocol"}
+		return
+	}
 	proxy := &httputil.ReverseProxy{
 		Rewrite: func(req *httputil.ProxyRequest) {
 			client, _ := identity.FromRequest(req.In)
@@ -42,7 +47,7 @@ func (r *Routy) handleHttp(router *mux.Router, domain models.Domain, sd models.S
 			// Keep the public HTTP authority without changing upstream TLS identity.
 			req.Out.Host = host
 		},
-		Transport: r.getUpstreamTransport(),
+		Transport: transport,
 		ModifyResponse: func(resp *http.Response) error {
 			if sd.CORS != nil {
 				stripCORSHeaders(resp.Header)

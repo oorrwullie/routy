@@ -30,6 +30,9 @@ func (r *Routes) validateRoutes() error {
 			if err := validateURLTarget(p.Target, p.Upgrade); err != nil {
 				return fmt.Errorf("invalid target for %q %q: %w", host, p.Location, err)
 			}
+			if err := validateUpstreamProtocol(p); err != nil {
+				return fmt.Errorf("route %q %q: %w", host, p.Location, err)
+			}
 			if p.Upgrade {
 				if p.ListenPort < 1 || p.ListenPort > 65535 || p.ListenPort == 80 || p.ListenPort == 443 {
 					return fmt.Errorf("invalid WebSocket listen port for %q", host)
@@ -251,4 +254,34 @@ func localListenerTarget(host string, port, wsPort int) bool {
 		return addr.IsLoopback() || addr.IsUnspecified()
 	}
 	return false
+}
+
+func validateUpstreamProtocol(p Path) error {
+	if p.UpstreamProtocol == "" {
+		return nil
+	}
+	if p.Upgrade {
+		return fmt.Errorf("upstreamProtocol is only for HTTP routes")
+	}
+	u, _ := url.Parse(p.Target) // already validated
+	switch p.UpstreamProtocol {
+	case "auto", "http1":
+		return nil
+	case "h2":
+		if u.Scheme != "https" {
+			return fmt.Errorf("h2 requires an https target")
+		}
+	case "h2c":
+		addr, err := netip.ParseAddr(u.Hostname())
+		if err != nil {
+			return fmt.Errorf("h2c requires a trusted private or loopback IP literal")
+		}
+		addr = addr.Unmap()
+		if u.Scheme != "http" || !(addr.IsPrivate() || addr.IsLoopback()) {
+			return fmt.Errorf("h2c requires an http target with a private or loopback IP literal")
+		}
+	default:
+		return fmt.Errorf("unknown upstreamProtocol %q", p.UpstreamProtocol)
+	}
+	return nil
 }
