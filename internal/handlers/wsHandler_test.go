@@ -19,7 +19,7 @@ func TestWebSocketPreservesMessageTypes(t *testing.T) {
 		if err != nil {
 			return
 		}
-		defer conn.Close()
+		defer func() { _ = conn.Close() }()
 		for {
 			kind, payload, err := conn.ReadMessage()
 			if err != nil {
@@ -42,7 +42,7 @@ func TestWebSocketPreservesMessageTypes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer conn.Close()
+	defer func() { _ = conn.Close() }()
 	if err := conn.SetReadDeadline(time.Now().Add(3 * time.Second)); err != nil {
 		t.Fatal(err)
 	}
