@@ -2,6 +2,8 @@ package handlers
 
 import (
 	"fmt"
+	"encoding/base64"
+	"strings"
 	"context"
 	"sync"
 	"net/http"
@@ -36,6 +38,10 @@ func (r *Routy) wsHandleFunc(path models.Path) func(http.ResponseWriter, *http.R
 			},
 		}
 
+		if !validWebSocketHandshake(req) {
+			http.Error(w, "invalid websocket handshake", http.StatusBadRequest)
+			return
+		}
 		headers := req.Header.Clone()
 		// The upstream dialer generates its own handshake headers.
 		for _, name := range []string{"Connection", "Upgrade", "Sec-WebSocket-Key", "Sec-WebSocket-Version", "Sec-WebSocket-Extensions", "Sec-WebSocket-Protocol"} {
@@ -191,4 +197,18 @@ func (s *websocketSessions) close() {
 	s.cancel()
 	s.mu.Unlock()
 	s.workers.Wait()
+}
+
+func validWebSocketHandshake(req *http.Request) bool {
+	if req.Method != http.MethodGet || !websocket.IsWebSocketUpgrade(req) {
+		return false
+	}
+	versionOK := false
+	for _, value := range req.Header.Values("Sec-WebSocket-Version") {
+		for _, token := range strings.Split(value, ",") {
+			if strings.TrimSpace(token) == "13" { versionOK = true }
+		}
+	}
+	key, err := base64.StdEncoding.DecodeString(req.Header.Get("Sec-WebSocket-Key"))
+	return versionOK && err == nil && len(key) == 16
 }
