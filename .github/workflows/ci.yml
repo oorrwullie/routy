@@ -2,6 +2,8 @@ name: CI
 
 on:
   pull_request:
+  push:
+    branches: [main]
 
 permissions:
   contents: read
@@ -19,6 +21,10 @@ jobs:
           cache: true
       - name: Run Tests
         run: go test ./...
+      - name: Race Detector
+        run: go test -race ./...
+      - name: Build
+        run: go build ./...
       - name: Run Vet
         run: go vet ./...
   lint:
