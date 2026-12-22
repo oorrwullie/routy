@@ -2,6 +2,8 @@ package handlers
 
 import (
 	"fmt"
+	"encoding/base64"
+	"strings"
 	"context"
 	"sync"
 	"net/http"
@@ -36,6 +38,50 @@ func (r *Routy) wsHandleFunc(path models.Path) func(http.ResponseWriter, *http.R
 			},
 		}
 
+		if !validWebSocketHandshake(req) {
+			http.Error(w, "invalid websocket handshake", http.StatusBadRequest)
+			return
+		}
+		headers := req.Header.Clone()
+		// The upstream dialer generates its own handshake headers.
+		for _, name := range []string{"Connection", "Upgrade", "Sec-WebSocket-Key", "Sec-WebSocket-Version", "Sec-WebSocket-Extensions", "Sec-WebSocket-Protocol"} {
+			headers.Del(name)
+		}
+		client, _ := identity.FromRequest(req)
+		identity.SetForwarded(headers, req, client)
+		offered := websocket.Subprotocols(req)
+		dialer := *websocket.DefaultDialer
+		dialer.Subprotocols = offered
+		targetWs, response, err := dialer.DialContext(ctx, path.Target, headers)
+		if err != nil {
+			if response != nil && response.Body != nil { _ = response.Body.Close() }
+			http.Error(w, "upstream websocket handshake failed", http.StatusBadGateway)
+			msg := fmt.Sprintf("Error connecting to target server: %v", err)
+			r.LogEvent(logging.EventLogMessage{
+				Level:   "ERROR",
+				Caller:  "handleWebSocket()->websocket.DefaultDialer.Dial()",
+				Message: msg,
+			})
+
+			return
+		}
+		defer func() {
+			_ = targetWs.Close()
+		}()
+
+		stopTarget := context.AfterFunc(ctx, func() { _ = targetWs.Close() })
+		defer stopTarget()
+		if selected := targetWs.Subprotocol(); selected != "" {
+			valid := false
+			for _, protocol := range offered {
+				if protocol == selected { valid = true; break }
+			}
+			if !valid {
+				http.Error(w, "invalid upstream websocket subprotocol", http.StatusBadGateway)
+				return
+			}
+			upgrader.Subprotocols = []string{selected}
+		}
 		conn, err := upgrader.Upgrade(w, req, nil)
 		if err != nil {
 			msg := fmt.Sprintf("Error upgrading connection to WebSocket: %v", err)
@@ -53,30 +99,6 @@ func (r *Routy) wsHandleFunc(path models.Path) func(http.ResponseWriter, *http.R
 
 		stopClient := context.AfterFunc(ctx, func() { _ = conn.Close() })
 		defer stopClient()
-		headers := req.Header.Clone()
-		// The upstream dialer generates its own handshake headers.
-		for _, name := range []string{"Connection", "Upgrade", "Sec-WebSocket-Key", "Sec-WebSocket-Version", "Sec-WebSocket-Extensions"} {
-			headers.Del(name)
-		}
-		client, _ := identity.FromRequest(req)
-		identity.SetForwarded(headers, req, client)
-		targetWs, _, err := websocket.DefaultDialer.DialContext(ctx, path.Target, headers)
-		if err != nil {
-			msg := fmt.Sprintf("Error connecting to target server: %v", err)
-			r.LogEvent(logging.EventLogMessage{
-				Level:   "ERROR",
-				Caller:  "handleWebSocket()->websocket.DefaultDialer.Dial()",
-				Message: msg,
-			})
-
-			return
-		}
-		defer func() {
-			_ = targetWs.Close()
-		}()
-
-		stopTarget := context.AfterFunc(ctx, func() { _ = targetWs.Close() })
-		defer stopTarget()
 		// Bidirectional proxy
 		done := make(chan struct{})
 		defer func() { _ = conn.Close(); _ = targetWs.Close(); <-done }()
@@ -175,4 +197,18 @@ func (s *websocketSessions) close() {
 	s.cancel()
 	s.mu.Unlock()
 	s.workers.Wait()
+}
+
+func validWebSocketHandshake(req *http.Request) bool {
+	if req.Method != http.MethodGet || !websocket.IsWebSocketUpgrade(req) {
+		return false
+	}
+	versionOK := false
+	for _, value := range req.Header.Values("Sec-WebSocket-Version") {
+		for _, token := range strings.Split(value, ",") {
+			if strings.TrimSpace(token) == "13" { versionOK = true }
+		}
+	}
+	key, err := base64.StdEncoding.DecodeString(req.Header.Get("Sec-WebSocket-Key"))
+	return versionOK && err == nil && len(key) == 16
 }
