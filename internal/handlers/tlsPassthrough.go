@@ -21,7 +21,7 @@ func (c *bufferedConn) CloseWrite() error {
 	if conn, ok := c.Conn.(interface{ CloseWrite() error }); ok {
 		return conn.CloseWrite()
 	}
-	return c.Conn.Close()
+	return c.Close()
 }
 
 const maxTLSClientHelloSize = 64 * 1024
