@@ -5,6 +5,9 @@ import (
 	"bytes"
 	"crypto/tls"
 	"errors"
+	"io"
+
+	"github.com/oorrwullie/routy/internal/models"
 	"net"
 	"testing"
 	"time"
@@ -73,4 +76,72 @@ func tlsClientHelloBytes(serverName string) ([]byte, error) {
 		return nil, errors.New("unexpected completed TLS handshake")
 	}
 	return buf[:n], nil
+}
+
+func TestActiveTLSPassthroughShutdown(t *testing.T) {
+	backend, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = backend.Close() }()
+	front, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = front.Close() }()
+	const host = "shutdown.example.com"
+	hello, err := tlsClientHelloBytes(host)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := &Routy{denyList: &models.DenyList{}}
+	l := newTLSAdmissionListener(front, r, map[string]string{host: backend.Addr().String()}, 2, time.Second)
+	defer func() { _ = l.Close() }()
+	go func() {
+		conn, err := l.Accept()
+		if err == nil {
+			_ = conn.Close()
+		}
+	}()
+	client, err := net.DialTimeout("tcp", front.Addr().String(), time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = client.Close() }()
+	if _, err := client.Write(hello); err != nil {
+		t.Fatal(err)
+	}
+	if err := backend.(*net.TCPListener).SetDeadline(time.Now().Add(3*time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	peer, err := backend.Accept()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = peer.Close() }()
+	if err := peer.SetDeadline(time.Now().Add(3*time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	got := make([]byte, len(hello))
+	if _, err := io.ReadFull(peer, got); err != nil || !bytes.Equal(got, hello) {
+		t.Fatalf("passthrough handshake mismatch: %v", err)
+	}
+	_ = l.Close()
+	done := make(chan struct{})
+	go func() { l.Wait(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(3*time.Second):
+		t.Fatal("passthrough workers did not exit")
+	}
+	if err := client.SetReadDeadline(time.Now().Add(time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	for _, conn := range []net.Conn{client, peer} {
+		_, err := conn.Read(make([]byte, 1))
+		var timeout net.Error
+		if err == nil || (errors.As(err, &timeout) && timeout.Timeout()) {
+			t.Fatalf("session socket not closed: %v", err)
+		}
+	}
 }
