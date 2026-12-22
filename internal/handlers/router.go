@@ -92,7 +92,7 @@ func (r *Routy) RouteContext(ctx context.Context) error {
 	server := boundedHTTPServer("", router)
 	server.TLSConfig = certManager.TLSConfig()
 	listeners := []serverListener{{httpServer, plain, false}, {server, tlsListener, true}}
-	wsMuxes := make(map[int]*mux.Router)
+	wsMuxes := make(map[int]*http.ServeMux)
 	for _, domain := range r.routes.Domains {
 		paths := append([]models.Path(nil), domain.Paths...)
 		for _, sd := range domain.Subdomains {
@@ -104,9 +104,11 @@ func (r *Routy) RouteContext(ctx context.Context) error {
 			}
 			port := int(path.ListenPort)
 			if wsMuxes[port] == nil {
-				wsMuxes[port] = mux.NewRouter()
+				wsMuxes[port] = http.NewServeMux()
 			}
-			wsMuxes[port].HandleFunc(path.Location, r.wsHandleFunc(path))
+			if err := registerWebSocketPattern(wsMuxes[port], path.Location, r.wsHandleFunc(path)); err != nil {
+				return fmt.Errorf("websocket port %d: %w", port, err)
+			}
 		}
 	}
 	for port, handler := range wsMuxes {
@@ -120,6 +122,18 @@ func (r *Routy) RouteContext(ctx context.Context) error {
 	}
 	defer r.wsSessions.close()
 	return serveListeners(ctx, listeners)
+}
+
+// Preserve ServeMux path semantics and report invalid or conflicting patterns
+// as startup errors rather than panicking.
+func registerWebSocketPattern(m *http.ServeMux, pattern string, handler http.HandlerFunc) (err error) {
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			err = fmt.Errorf("invalid websocket pattern %q: %v", pattern, recovered)
+		}
+	}()
+	m.HandleFunc(pattern, handler)
+	return nil
 }
 
 type serverListener struct {
