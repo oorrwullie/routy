@@ -207,6 +207,9 @@ func (l *hybridTLSListener) classify(conn net.Conn) {
 	}
 }
 
+// Wait is separate from Close so callers can release admission-stage dependencies.
+func (l *hybridTLSListener) Wait() { l.workers.Wait() }
+
 func (l *hybridTLSListener) Close() error {
 	l.closeOnce.Do(func() {
 		l.mu.Lock()
@@ -219,7 +222,6 @@ func (l *hybridTLSListener) Close() error {
 		}
 		l.mu.Unlock()
 		l.closeErr = l.Listener.Close()
-		l.workers.Wait()
 	})
 	return l.closeErr
 }
