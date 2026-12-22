@@ -82,7 +82,10 @@ func (r *Routy) RouteContext(ctx context.Context) error {
 	}
 	defer func() { _ = secure.Close() }()
 	tlsListener := newHybridTLSListener(secure, r)
-	defer func() { _ = tlsListener.Close() }()
+	defer func() {
+		_ = tlsListener.Close()
+		if hybrid, ok := tlsListener.(*hybridTLSListener); ok { hybrid.Wait() }
+	}()
 
 	r.registerHTTPRoutes(router)
 	httpServer := boundedHTTPServer("", certManager.HTTPHandler(nil))
