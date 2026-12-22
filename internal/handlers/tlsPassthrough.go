@@ -162,7 +162,7 @@ func (l *hybridTLSListener) classify(conn net.Conn) {
 	if err := conn.SetReadDeadline(time.Now().Add(l.timeout)); err != nil {
 		return
 	}
-	reader := bufio.NewReader(conn)
+	reader := bufio.NewReaderSize(conn, maxTLSClientHelloSize)
 	sni, err := peekClientHelloSNI(reader)
 	if err != nil {
 		var netErr net.Error
@@ -378,25 +378,30 @@ func normalizeTCPAddress(address, defaultPort string) string {
 }
 
 func peekClientHelloSNI(reader *bufio.Reader) (string, error) {
-	header, err := reader.Peek(5)
-	if err != nil {
-		return "", err
+	var handshake []byte
+	offset := 0
+	for {
+		if offset+5 > maxTLSClientHelloSize {
+			return "", fmt.Errorf("ClientHello exceeds admission limit")
+		}
+		header, err := reader.Peek(offset+5)
+		if err != nil { return "", err }
+		if header[offset] != 0x16 { return "", fmt.Errorf("not a TLS handshake record") }
+		recordLen := int(binary.BigEndian.Uint16(header[offset+3:offset+5]))
+		if recordLen == 0 || recordLen > 16384 || offset+5+recordLen > maxTLSClientHelloSize {
+			return "", fmt.Errorf("invalid TLS record length %d", recordLen)
+		}
+		data, err := reader.Peek(offset+5+recordLen)
+		if err != nil { return "", err }
+		handshake = append(handshake, data[offset+5:]...)
+		offset += 5+recordLen
+		if len(handshake) >= 4 {
+			if handshake[0] != 1 { return "", fmt.Errorf("not a ClientHello") }
+			length := 4 + (int(handshake[1]) << 16) + (int(handshake[2]) << 8) + int(handshake[3])
+			if length > maxTLSClientHelloSize { return "", fmt.Errorf("ClientHello exceeds admission limit") }
+			if len(handshake) >= length { return parseClientHelloSNI(handshake) }
+		}
 	}
-	if header[0] != 0x16 {
-		return "", fmt.Errorf("not a TLS handshake record")
-	}
-
-	recordLen := int(binary.BigEndian.Uint16(header[3:5]))
-	if recordLen <= 0 || recordLen > maxTLSClientHelloSize {
-		return "", fmt.Errorf("invalid TLS record length %d", recordLen)
-	}
-
-	data, err := reader.Peek(5 + recordLen)
-	if err != nil {
-		return "", err
-	}
-
-	return parseClientHelloSNI(data[5:])
 }
 
 func parseClientHelloSNI(handshake []byte) (string, error) {

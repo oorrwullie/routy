@@ -204,3 +204,35 @@ func TestRelayTLSHalfClose(t *testing.T) {
 		t.Fatal("relay did not exit")
 	}
 }
+
+func TestFragmentedClientHelloReplay(t *testing.T) {
+	const host = "fragmented.example.com"
+	hello, err := tlsClientHelloBytes(host)
+	if err != nil { t.Fatal(err) }
+	payload := hello[5:]
+	for _, split := range []int{1, 3, 4, len(payload)/2} {
+		var wire []byte
+		for _, part := range [][]byte{payload[:split], payload[split:]} {
+			wire = append(wire, 22, hello[1], hello[2], byte(len(part)>>8), byte(len(part)))
+			wire = append(wire, part...)
+		}
+		reader := bufio.NewReaderSize(bytes.NewReader(wire), maxTLSClientHelloSize)
+		got, err := peekClientHelloSNI(reader)
+		if err != nil || got != host { t.Fatalf("split %d: SNI %q, err %v", split, got, err) }
+		replayed, err := io.ReadAll(reader)
+		if err != nil || !bytes.Equal(replayed, wire) { t.Fatalf("split %d: replay mismatch: %v", split, err) }
+	}
+}
+
+func TestClientHelloAdmissionBounds(t *testing.T) {
+	for _, wire := range [][]byte{
+		{22, 3, 3, 0, 0},
+		{22, 3, 3, 64, 1},
+		{22, 3, 3, 0, 4, 1, 1, 0, 0},
+		{22, 3, 3, 0, 4, 1, 0, 0, 10},
+	} {
+		if _, err := peekClientHelloSNI(bufio.NewReaderSize(bytes.NewReader(wire), maxTLSClientHelloSize)); err == nil {
+			t.Fatalf("accepted invalid handshake %x", wire)
+		}
+	}
+}
