@@ -145,3 +145,62 @@ func TestActiveTLSPassthroughShutdown(t *testing.T) {
 		}
 	}
 }
+
+func TestRelayTLSHalfClose(t *testing.T) {
+	pair := func() (*net.TCPConn, *net.TCPConn) {
+		t.Helper()
+		l, err := net.ListenTCP("tcp", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = l.Close() }()
+		client, err := net.DialTCP("tcp", nil, l.Addr().(*net.TCPAddr))
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = client.Close() })
+		server, err := l.AcceptTCP()
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = server.Close() })
+		for _, conn := range []*net.TCPConn{client, server} {
+			if err := conn.SetDeadline(time.Now().Add(3*time.Second)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return client, server
+	}
+	client, a := pair()
+	backend, b := pair()
+	done := make(chan struct{})
+	go func() {
+		relayTLS(&bufferedConn{Conn: a}, b, 3*time.Second, time.Second)
+		close(done)
+	}()
+	if _, err := client.Write([]byte("request")); err != nil {
+		t.Fatal(err)
+	}
+	if err := client.CloseWrite(); err != nil {
+		t.Fatal(err)
+	}
+	request, err := io.ReadAll(backend)
+	if err != nil || string(request) != "request" {
+		t.Fatalf("request: %q, %v", request, err)
+	}
+	if _, err := backend.Write([]byte("response")); err != nil {
+		t.Fatal(err)
+	}
+	if err := backend.CloseWrite(); err != nil {
+		t.Fatal(err)
+	}
+	response, err := io.ReadAll(client)
+	if err != nil || string(response) != "response" {
+		t.Fatalf("response: %q, %v", response, err)
+	}
+	select {
+	case <-done:
+	case <-time.After(3*time.Second):
+		t.Fatal("relay did not exit")
+	}
+}
