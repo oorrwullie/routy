@@ -16,6 +16,14 @@ import (
 	"github.com/oorrwullie/routy/internal/logging"
 )
 
+// Preserve TCP half-close through the buffered admission wrapper.
+func (c *bufferedConn) CloseWrite() error {
+	if conn, ok := c.Conn.(interface{ CloseWrite() error }); ok {
+		return conn.CloseWrite()
+	}
+	return c.Conn.Close()
+}
+
 const maxTLSClientHelloSize = 64 * 1024
 
 type bufferedConn struct {
@@ -308,8 +316,17 @@ func relayTLS(a, b net.Conn, idle, writeTimeout time.Duration) {
 	var wg sync.WaitGroup
 	copyStream := func(dst, src net.Conn) {
 		defer wg.Done()
-		defer closeBoth() // retain existing full-close semantics until M4
-		_, _ = io.Copy(&tlsActivityWriter{dst, writeTimeout, touch}, src)
+		if _, err := io.Copy(&tlsActivityWriter{dst, writeTimeout, touch}, src); err != nil {
+			closeBoth()
+			return
+		}
+		if half, ok := dst.(interface{ CloseWrite() error }); ok {
+			if err := half.CloseWrite(); err != nil {
+				closeBoth()
+			}
+		} else {
+			closeBoth()
+		}
 	}
 	wg.Add(2)
 	go copyStream(a, b)
