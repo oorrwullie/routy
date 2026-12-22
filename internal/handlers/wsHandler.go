@@ -2,6 +2,8 @@ package handlers
 
 import (
 	"fmt"
+	"context"
+	"sync"
 	"net/http"
 	"time"
 
@@ -11,23 +13,15 @@ import (
 	"github.com/oorrwullie/routy/internal/models"
 )
 
-func (r *Routy) handleWebSocket(path models.Path) {
-	http.HandleFunc(path.Location, r.wsHandleFunc(path))
-
-	go func(path models.Path) {
-		if err := boundedHTTPServer(fmt.Sprintf(":%d", path.ListenPort), nil).ListenAndServe(); err != nil && err != http.ErrServerClosed {
-			r.LogEvent(logging.EventLogMessage{
-				Level:   "ERROR",
-				Caller:  "handleWebSocket()->http.ListenAndServe()",
-				Message: fmt.Sprintf("failed to start websocket server: %v", err),
-			})
-		}
-	}(path)
-}
-
 // wsHandleFunc handles WebSocket connections
 func (r *Routy) wsHandleFunc(path models.Path) func(http.ResponseWriter, *http.Request) {
 	return func(w http.ResponseWriter, req *http.Request) {
+		if !r.wsSessions.begin() { http.Error(w, "shutting down", http.StatusServiceUnavailable); return }
+		defer r.wsSessions.workers.Done()
+		ctx, cancel := context.WithCancel(req.Context())
+		defer cancel()
+		stop := context.AfterFunc(r.wsSessions.context(), cancel)
+		defer stop()
 		req, ok := r.admitClient(w, req)
 		if !ok {
 			return
@@ -57,6 +51,8 @@ func (r *Routy) wsHandleFunc(path models.Path) func(http.ResponseWriter, *http.R
 			_ = conn.Close()
 		}()
 
+		stopClient := context.AfterFunc(ctx, func() { _ = conn.Close() })
+		defer stopClient()
 		headers := req.Header.Clone()
 		// The upstream dialer generates its own handshake headers.
 		for _, name := range []string{"Connection", "Upgrade", "Sec-WebSocket-Key", "Sec-WebSocket-Version", "Sec-WebSocket-Extensions"} {
@@ -64,7 +60,7 @@ func (r *Routy) wsHandleFunc(path models.Path) func(http.ResponseWriter, *http.R
 		}
 		client, _ := identity.FromRequest(req)
 		identity.SetForwarded(headers, req, client)
-		targetWs, _, err := websocket.DefaultDialer.DialContext(req.Context(), path.Target, headers)
+		targetWs, _, err := websocket.DefaultDialer.DialContext(ctx, path.Target, headers)
 		if err != nil {
 			msg := fmt.Sprintf("Error connecting to target server: %v", err)
 			r.LogEvent(logging.EventLogMessage{
@@ -79,8 +75,13 @@ func (r *Routy) wsHandleFunc(path models.Path) func(http.ResponseWriter, *http.R
 			_ = targetWs.Close()
 		}()
 
+		stopTarget := context.AfterFunc(ctx, func() { _ = targetWs.Close() })
+		defer stopTarget()
 		// Bidirectional proxy
+		done := make(chan struct{})
+		defer func() { _ = conn.Close(); _ = targetWs.Close(); <-done }()
 		go func() {
+			defer close(done)
 			defer func() {
 				_ = targetWs.Close()
 			}()
@@ -142,4 +143,36 @@ func (r *Routy) wsHandleFunc(path models.Path) func(http.ResponseWriter, *http.R
 		}
 
 	}
+}
+
+type websocketSessions struct {
+	mu sync.Mutex
+	workers sync.WaitGroup
+	ctx context.Context
+	cancel context.CancelFunc
+	closed bool
+}
+
+func (s *websocketSessions) context() context.Context {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.ctx == nil { s.ctx, s.cancel = context.WithCancel(context.Background()) }
+	return s.ctx
+}
+
+func (s *websocketSessions) begin() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed { return false }
+	s.workers.Add(1)
+	return true
+}
+
+func (s *websocketSessions) close() {
+	s.mu.Lock()
+	s.closed = true
+	if s.ctx == nil { s.ctx, s.cancel = context.WithCancel(context.Background()) }
+	s.cancel()
+	s.mu.Unlock()
+	s.workers.Wait()
 }

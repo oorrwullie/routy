@@ -13,44 +13,29 @@ import (
 )
 
 func main() {
+	os.Exit(run())
+}
+
+func run() int {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
 	r, err := handlers.NewRouty()
 	if err != nil {
-		log.Fatalf("Error creating new Routy: %s", err)
+		log.Printf("Error creating new Routy: %s", err)
+		return 1
 	}
-
-	shutdownChan := make(chan os.Signal, 1)
-	signal.Notify(shutdownChan, os.Interrupt, syscall.SIGTERM)
-
-	go func() {
-		<-shutdownChan
-
-		msg := "Received shutdown signal. Performing graceful shutdown..."
-		r.LogEvent(logging.EventLogMessage{
-			Level:   "INFO",
-			Caller:  "shutdown()",
-			Message: msg,
-		})
-
-		closeLogs(r)
-		os.Exit(0)
-	}()
-
-	msg := "Application is running..."
-	r.LogEvent(logging.EventLogMessage{
-		Level:   "INFO",
-		Caller:  "Main()",
-		Message: msg,
-	})
-
 	defer closeLogs(r)
-	err = r.Route()
-	if err != nil {
+	r.LogEvent(logging.EventLogMessage{
+		Level: "INFO", Caller: "Main()", Message: "Application is starting...",
+	})
+	if err := r.RouteContext(ctx); err != nil {
 		r.LogEvent(logging.EventLogMessage{
-			Level:   "ERROR",
-			Caller:  "main()->r.Route()",
-			Message: err.Error(),
+			Level: "ERROR", Caller: "main()->r.RouteContext()", Message: err.Error(),
 		})
+		logging.ReportDiagnostic("routing failed: %v", err)
+		return 1
 	}
+	return 0
 }
 
 func closeLogs(r *handlers.Routy) {

@@ -68,3 +68,59 @@ func TestWebSocketPreservesMessageTypes(t *testing.T) {
 		}
 	}
 }
+
+func TestWebSocketSessionShutdown(t *testing.T) {
+	upstreamDone := make(chan struct{})
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		upgrader := websocket.Upgrader{}
+		conn, err := upgrader.Upgrade(w, req, nil)
+		if err != nil {
+			return
+		}
+		defer close(upstreamDone)
+		defer func() { _ = conn.Close() }()
+		if err := conn.WriteMessage(websocket.TextMessage, []byte("ready")); err != nil {
+			return
+		}
+		_, _, _ = conn.ReadMessage()
+	}))
+	defer upstream.Close()
+	r := &Routy{denyList: &models.DenyList{}}
+	proxy := httptest.NewServer(http.HandlerFunc(r.wsHandleFunc(models.Path{
+		Target: "ws" + strings.TrimPrefix(upstream.URL, "http"),
+	})))
+	defer proxy.Close()
+	conn, _, err := websocket.DefaultDialer.Dial("ws"+strings.TrimPrefix(proxy.URL, "http"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = conn.Close() }()
+	if err := conn.SetReadDeadline(time.Now().Add(3 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := conn.ReadMessage(); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan struct{})
+	go func() {
+		r.wsSessions.close()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(3 * time.Second):
+		t.Fatal("session shutdown blocked")
+	}
+	select {
+	case <-upstreamDone:
+	case <-time.After(3 * time.Second):
+		t.Fatal("upstream session remained open")
+	}
+	if _, _, err := conn.ReadMessage(); err == nil {
+		t.Fatal("client session remained open")
+	}
+	if r.wsSessions.begin() {
+		r.wsSessions.workers.Done()
+		t.Fatal("accepted session after shutdown")
+	}
+}
