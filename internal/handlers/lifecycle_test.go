@@ -4,6 +4,7 @@ import (
 	"context"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"testing"
 	"time"
 )
@@ -46,5 +47,32 @@ func TestServeListenersLifecycle(t *testing.T) {
 			conn, err := net.DialTimeout("tcp", b.Addr().String(), time.Second)
 			if err == nil { _ = conn.Close(); t.Fatal("peer listener remained open") }
 		})
+	}
+}
+
+func TestStandaloneWebSocketPatterns(t *testing.T) {
+	m := http.NewServeMux()
+	handler := func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	}
+	if err := registerWebSocketPattern(m, "/socket/", handler); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{"/socket/", "/socket/child"} {
+		w := httptest.NewRecorder()
+		m.ServeHTTP(w, httptest.NewRequest(http.MethodGet, path, nil))
+		if w.Code != http.StatusNoContent {
+			t.Fatalf("path %s: got %d", path, w.Code)
+		}
+	}
+	if err := registerWebSocketPattern(m, "/socket/", handler); err == nil {
+		t.Fatal("duplicate pattern accepted")
+	}
+	if err := registerWebSocketPattern(m, "", handler); err == nil {
+		t.Fatal("empty pattern accepted")
+	}
+	other := http.NewServeMux()
+	if err := registerWebSocketPattern(other, "/socket/", handler); err != nil {
+		t.Fatalf("independent listener rejected pattern: %v", err)
 	}
 }
