@@ -148,3 +148,34 @@ func TestWebSocketSubprotocolNegotiation(t *testing.T) {
 		})
 	}
 }
+
+func TestWebSocketRejectsMalformedBeforeDial(t *testing.T) {
+	called := make(chan struct{}, 1)
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		called <- struct{}{}
+		w.WriteHeader(http.StatusBadRequest)
+	}))
+	defer upstream.Close()
+	r := &Routy{denyList: &models.DenyList{}}
+	handler := r.wsHandleFunc(models.Path{Target: "ws"+strings.TrimPrefix(upstream.URL, "http")})
+	for _, invalid := range []string{"method", "upgrade", "version", "key"} {
+		req := httptest.NewRequest(http.MethodGet, "/socket", nil)
+		req.Header.Set("Connection", "Upgrade")
+		req.Header.Set("Upgrade", "websocket")
+		req.Header.Set("Sec-WebSocket-Version", "13")
+		req.Header.Set("Sec-WebSocket-Key", "dGhlIHNhbXBsZSBub25jZQ==")
+		switch invalid {
+		case "method": req.Method = http.MethodPost
+		case "upgrade": req.Header.Del("Upgrade")
+		case "version": req.Header.Set("Sec-WebSocket-Version", "12")
+		case "key": req.Header.Set("Sec-WebSocket-Key", "invalid")
+		}
+		w := httptest.NewRecorder()
+		handler(w, req)
+		if w.Code != http.StatusBadRequest { t.Fatalf("%s: status %d", invalid, w.Code) }
+		select {
+		case <-called: t.Fatalf("%s: upstream contacted", invalid)
+		default:
+		}
+	}
+}
