@@ -124,3 +124,27 @@ func TestWebSocketSessionShutdown(t *testing.T) {
 		t.Fatal("accepted session after shutdown")
 	}
 }
+
+func TestWebSocketSubprotocolNegotiation(t *testing.T) {
+	for _, selected := range []string{"second", ""} {
+		t.Run("selected="+selected, func(t *testing.T) {
+			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+				u := websocket.Upgrader{}
+				if selected != "" { u.Subprotocols = []string{selected} }
+				c, err := u.Upgrade(w, req, nil)
+				if err != nil { return }
+				defer func() { _ = c.Close() }()
+				_, _, _ = c.ReadMessage()
+			}))
+			defer upstream.Close()
+			r := &Routy{denyList: &models.DenyList{}}
+			proxy := httptest.NewServer(http.HandlerFunc(r.wsHandleFunc(models.Path{Target: "ws"+strings.TrimPrefix(upstream.URL, "http")})))
+			defer proxy.Close()
+			dialer := websocket.Dialer{Subprotocols: []string{"first", "second"}, HandshakeTimeout: 3*time.Second}
+			c, _, err := dialer.Dial("ws"+strings.TrimPrefix(proxy.URL, "http"), nil)
+			if err != nil { t.Fatal(err) }
+			defer func() { _ = c.Close() }()
+			if got := c.Subprotocol(); got != selected { t.Fatalf("subprotocol = %q, want %q", got, selected) }
+		})
+	}
+}
