@@ -129,3 +129,27 @@ func TestOversizedExistingLogIsPreserved(t *testing.T) {
 		t.Fatalf("new log incorrect: %q, %v", data, err)
 	}
 }
+
+func TestExistingBackupPermissions(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("ROUTY_DATA_DIR", dir)
+	backup := filepath.Join(dir, "events.log.1")
+	if err := os.WriteFile(backup, []byte("legacy\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(backup, 0644); err != nil {
+		t.Fatal(err)
+	}
+	ch := make(chan string)
+	close(ch)
+	if err := writeRecordsWithLimit("events.log", ch, 22); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(backup)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode().Perm() != 0600 {
+		t.Fatalf("backup permissions: %o", info.Mode().Perm())
+	}
+}
