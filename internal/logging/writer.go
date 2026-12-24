@@ -152,6 +152,19 @@ func writeRecordsWithLimit[T any](name string, records <-chan T, limit int64) (e
 	}
 	defer func() { _ = root.Close() }()
 	log := &rotatingLog{root: root, name: name, max: limit}
+	// Tighten permissions on retained logs before accepting new records.
+	for i := 1; i <= logBackups; i++ {
+		name := log.backup(i)
+		exists, err := log.regular(name)
+		if err != nil {
+			return err
+		}
+		if exists {
+			if err := root.Chmod(name, 0600); err != nil {
+				return err
+			}
+		}
+	}
 	if err := log.open(); err != nil {
 		return err
 	}
