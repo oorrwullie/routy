@@ -105,3 +105,27 @@ func TestLogDestinationRejectsSymlink(t *testing.T) {
 		t.Fatalf("unrelated file changed: %q, %v", data, err)
 	}
 }
+
+func TestOversizedExistingLogIsPreserved(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("ROUTY_DATA_DIR", dir)
+	active := filepath.Join(dir, "events.log")
+	legacy := strings.Repeat("\"event-00\"\n", 3)
+	if err := os.WriteFile(active, []byte(legacy), 0600); err != nil {
+		t.Fatal(err)
+	}
+	ch := make(chan string, 1)
+	ch <- "event-01"
+	close(ch)
+	if err := writeRecordsWithLimit("events.log", ch, 22); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(active + ".1")
+	if err != nil || string(data) != legacy {
+		t.Fatalf("old log not preserved: %q, %v", data, err)
+	}
+	data, err = os.ReadFile(active)
+	if err != nil || string(data) != "\"event-01\"\n" {
+		t.Fatalf("new log incorrect: %q, %v", data, err)
+	}
+}
