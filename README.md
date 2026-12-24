@@ -184,5 +184,9 @@ retry after one second. I/O errors
 can lose buffered records separately from enqueue drops. Access records store
 bounded request metadata and the escaped URL path, without URL queries,
 userinfo, Authorization or Cookie headers. Avoid placing credentials in URL
-paths or arbitrary diagnostic strings. Log files still require operator-managed
-retention; graceful listener shutdown is handled separately.
+paths or arbitrary diagnostic strings. Each log rotates before exceeding 10 MiB, with three numbered backups
+(.1 through .3), oldest replaced first. The active log and newly rotated files
+are owner-readable/writable only. Existing oversized logs are preserved as a
+backup on the next write and age out through rotation. The data directory and
+numbered backup names must be under Routy's exclusive control; do not run an
+external rotation process against these files.
