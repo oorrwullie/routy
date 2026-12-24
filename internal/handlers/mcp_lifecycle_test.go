@@ -114,10 +114,11 @@ func TestMCPApplicationLifecycle(t *testing.T) {
   req.Host="public.example"
   req.Header.Set("Authorization","Bearer test-secret")
   req.Header.Set("Mcp-Protocol-Version",protocol)
-  if method==http.MethodPost {
+  switch method {
+  case http.MethodPost:
    req.Header.Set("Content-Type","application/json")
    req.Header.Set("Accept","application/json, text/event-stream")
-  } else if method==http.MethodGet {
+  case http.MethodGet:
    req.Header.Set("Accept","text/event-stream")
   }
   if method!=http.MethodPost || !bytes.Contains(body,[]byte(`"method":"initialize"`)) {req.Header.Set("Mcp-Session-Id",session)}
@@ -125,7 +126,7 @@ func TestMCPApplicationLifecycle(t *testing.T) {
  }
  checkJSON:=func(resp *http.Response, wantID string) map[string]json.RawMessage {
   t.Helper()
-  defer resp.Body.Close()
+  defer func(){ _ = resp.Body.Close() }()
   if resp.StatusCode!=http.StatusOK { t.Fatalf("unexpected HTTP status %d",resp.StatusCode) }
   var out map[string]json.RawMessage
   if err:=json.NewDecoder(resp.Body).Decode(&out);err!=nil {t.Fatal(err)}
